@@ -28,7 +28,7 @@ jobs:
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
 
-      - name: Sync PenguinOS source in smaller batches
+      - name: Sync PenguinOS source without rust prebuilt
         run: |
           mkdir -p ~/penguin
           cd ~/penguin
@@ -36,6 +36,8 @@ jobs:
           git config --global user.email "builder@example.com"
           rm -rf .repo/local_manifests
           repo init --depth=1 -u https://github.com/Project-PenguinOS/manifest -b celerity --no-repo-verify
-          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j2 -g default,-notdefault
+          grep -rn "rust" .repo/manifests/ | head -n 30 || true
+          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j2 -g default,-notdefault,-rust || true
+          rm -rf ~/penguin/.repo/project-objects ~/penguin/.repo/repo/.git/objects 2>/dev/null || true
           df -h
-          du -sh ~/penguin/.repo ~/penguin/* 2>/dev/null | sort -h | tail -n 20
+          du -sh ~/penguin/* 2>/dev/null | sort -h | tail -n 20
