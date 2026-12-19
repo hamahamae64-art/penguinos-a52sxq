@@ -34,20 +34,12 @@ jobs:
           cd ~/penguin
           git config --global user.name "Builder"
           git config --global user.email "builder@example.com"
+          rm -rf .repo/local_manifests
           repo init --depth=1 -u https://github.com/Project-PenguinOS/manifest -b celerity --no-repo-verify
-          mkdir -p .repo/local_manifests
-          cat << 'EOF' > .repo/local_manifests/remove.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <remove-project name="platform/prebuilts/rust-toolchain" />
-            <remove-project name="platform/prebuilts/clang/host/linux-x86" />
-          </manifest>
-          EOF
-          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j2 --force-sync || true
-          df -h
+          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j4 --fail-fast
 
-      - name: Strip .repo objects to reclaim space
+      - name: Inspect manifest and disk
         run: |
-          rm -rf ~/penguin/.repo/project-objects ~/penguin/.repo/projects/*/.git/objects 2>/dev/null || true
-          du -sh ~/penguin/* 2>/dev/null | sort -h | tail -n 25
+          ls -la ~/penguin
+          grep -rn "rust-toolchain" ~/penguin/.repo/manifests/ || true
           df -h
