@@ -28,7 +28,7 @@ jobs:
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
 
-      - name: Sync PenguinOS source (celerity)
+      - name: Sync PenguinOS source in smaller batches
         run: |
           mkdir -p ~/penguin
           cd ~/penguin
@@ -36,10 +36,6 @@ jobs:
           git config --global user.email "builder@example.com"
           rm -rf .repo/local_manifests
           repo init --depth=1 -u https://github.com/Project-PenguinOS/manifest -b celerity --no-repo-verify
-          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j4 --fail-fast
-
-      - name: Inspect manifest and disk
-        run: |
-          ls -la ~/penguin
-          grep -rn "rust-toolchain" ~/penguin/.repo/manifests/ || true
+          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j2 -g default,-notdefault
           df -h
+          du -sh ~/penguin/.repo ~/penguin/* 2>/dev/null | sort -h | tail -n 20
