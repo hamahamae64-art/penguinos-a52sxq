@@ -9,19 +9,11 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Maximize build space
-        uses: easimon/maximize-build-space@master
-        with:
-          root-reserve-mb: 512
-          swap-size-mb: 4096
-          remove-dotnet: 'true'
-          remove-android: 'true'
-          remove-haskell: 'true'
-          remove-codeql: 'true'
-          remove-docker-images: 'true'
-
-      - name: Check disk space after cleanup
-        run: df -h
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /swapfile
+          sudo apt-get clean
+          df -h
 
       - name: Install build tools
         run: |
@@ -42,9 +34,9 @@ jobs:
           git config --global user.name "Builder"
           git config --global user.email "builder@example.com"
           repo init --depth=1 -u https://github.com/Project-PenguinOS/manifest -b celerity --git-lfs
-          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j$(nproc)
+          repo sync -c --no-tags --no-clone-bundle --optimized-fetch --prune -j4
 
-      - name: Check synced folders
+      - name: Check synced folders and disk
         run: |
           ls -la ~/penguin
           df -h
