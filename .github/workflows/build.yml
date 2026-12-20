@@ -1,155 +1,64 @@
-name: PenguinOS A52s 5G (a52sxq) Full Build
+name: PenguinOS A52s 5G (Free CI & Packager)
 
 on:
   workflow_dispatch:
     inputs:
-      rom_dir:
-        description: "Workspace path on runner"
+      mode:
+        description: "validate_repo = check files/XML | split_release_zip = split existing zip into 2G parts"
+        required: true
+        type: choice
+        default: "validate_repo"
+        options:
+          - "validate_repo"
+          - "split_release_zip"
+      release_tag:
+        description: "Tag of an existing GitHub Release containing a .zip (for split_release_zip)"
         required: false
-        default: "/home/runner/work/penguinos"
-      lunch_target:
-        description: "Lunch target for Stage A"
-        required: false
-        default: "aospa_a52sxq-userdebug"
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
-  penguin_build_all:
-    name: Build PenguinOS (a52sxq)
+  free_ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
-    env:
-      ROM_DIR: ${{ inputs.rom_dir }}
-      DEVICE: a52sxq
-      MANIFEST_URL: https://github.com/Project-PenguinOS/manifest
-      BRANCH: celerity
-      LUNCH_TARGET: ${{ inputs.lunch_target }}
-      USE_CCACHE: "1"
-      CCACHE_EXEC: /usr/bin/ccache
-
     steps:
-      - name: Checkout repository
+      - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Free disk space & check resources
+      - name: Validate local manifest & workflow files
+        if: inputs.mode == 'validate_repo'
         shell: bash
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          mkdir -p "$ROM_DIR"
-          df -h "$ROM_DIR" /
-          free -h
-          nproc
+          df -h /
+          find . -maxdepth 4 -not -path './.git*'
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob("**/a52sxq.xml", recursive=True)
+          if not files:
+              print("No a52sxq.xml found in repo (expected if synced only on external builder).")
+          for f in files:
+              ET.parse(f)
+              print("Valid XML:", f)
+          PY
 
-      - name: Install repo & build dependencies
+      - name: Download release zip, split into 2G parts & publish
+        if: inputs.mode == 'split_release_zip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends git-lfs ccache curl python3
-          if ! command -v repo >/dev/null 2>&1; then
-            curl -s https://storage.googleapis.com/git-repo-downloads/repo | sudo tee /usr/local/bin/repo >/dev/null
-            sudo chmod a+rx /usr/local/bin/repo
-          fi
-          git lfs install
-
-      - name: Init & shallow-sync PenguinOS (celerity)
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$ROM_DIR"
-          if [ ! -d ".repo" ]; then
-            repo init -u "$MANIFEST_URL" -b "$BRANCH" --depth=1 --git-lfs
-          fi
-          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j4
-          du -sh .repo
-
-      - name: Write local_manifests/a52sxq.xml & sync device trees
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$ROM_DIR/.repo/local_manifests"
-          cat > "$ROM_DIR/.repo/local_manifests/a52sxq.xml" <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <project name="LineageOS/android_device_samsung_a52sxq" path="device/samsung/a52sxq" remote="github" revision="lineage-24.0" />
-            <project name="LineageOS/android_device_samsung_sm7325-common" path="device/samsung/sm7325-common" remote="github" revision="lineage-24.0" />
-            <project name="LineageOS/android_kernel_samsung_sm7325" path="kernel/samsung/sm7325" remote="github" revision="lineage-24.0" />
-            <project name="LineageOS/android_hardware_samsung" path="hardware/samsung" remote="github" revision="lineage-24.0" />
-            <project name="TheMuppets/proprietary_vendor_samsung_a52sxq" path="vendor/samsung/a52sxq" remote="github" revision="lineage-24.0" />
-            <project name="TheMuppets/proprietary_vendor_samsung_sm7325-common" path="vendor/samsung/sm7325-common" remote="github" revision="lineage-24.0" />
-          </manifest>
-          EOF
-          cd "$ROM_DIR"
-          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j4
-          ls -la device/samsung kernel/samsung vendor/samsung
-
-      - name: Convert a52sxq device tree prefix to AOSPA
-        shell: bash
-        run: |
-          set -euo pipefail
-          DEV_DIR="$ROM_DIR/device/samsung/$DEVICE"
-          [ -d "$DEV_DIR" ] || { echo "Missing $DEV_DIR after sync."; exit 1; }
-          if [ -f "$DEV_DIR/lineage_${DEVICE}.mk" ] && [ ! -f "$DEV_DIR/aospa_${DEVICE}.mk" ]; then
-            cp "$DEV_DIR/lineage_${DEVICE}.mk" "$DEV_DIR/aospa_${DEVICE}.mk"
-          fi
-          if [ -f "$DEV_DIR/AndroidProducts.mk" ]; then
-            sed -i "s/lineage_${DEVICE}/aospa_${DEVICE}/g" "$DEV_DIR/AndroidProducts.mk"
-          fi
-          grep -rn "vendor/lineage" "$DEV_DIR" || echo "No vendor/lineage references found."
-
-      - name: Stage A — Build bootimage, dtboimage, vbmeta
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$ROM_DIR"
-          set +u
-          source build/envsetup.sh
-          lunch "$LUNCH_TARGET"
-          set -u
-          m bootimage dtboimage vbmeta 2>&1 | tee "$ROM_DIR/stage_a_build.log"
-          ls -lh "$ROM_DIR/out/target/product/$DEVICE/"{boot,dtbo,vbmeta}*.img || true
-
-      - name: Stage B — Full PenguinOS build (./rom-build.sh)
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$ROM_DIR"
-          chmod +x ./rom-build.sh
-          ./rom-build.sh "$DEVICE" 2>&1 | tee "$ROM_DIR/stage_b_build.log"
-          ls -lh "$ROM_DIR/out/target/product/$DEVICE/"*.zip
-
-      - name: Clean heavy intermediates
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf "$ROM_DIR/out/target/product/$DEVICE/obj/PACKAGING" \
-                 "$ROM_DIR/out/target/product/$DEVICE/obj/KERNEL_OBJ"
-          df -h "$ROM_DIR"
-
-      - name: Split ROM zip into 2G chunks & checksum
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$ROM_DIR/dist"
-          rm -f "$ROM_DIR/dist/"*.part-* "$ROM_DIR/dist/SHA256SUMS.txt"
-          for f in "$ROM_DIR/out/target/product/$DEVICE/"*.zip; do
-            if [ -f "$f" ]; then
-              split -b 2G "$f" "$ROM_DIR/dist/$(basename "$f").part-"
-              sha256sum "$f" >> "$ROM_DIR/dist/SHA256SUMS.txt"
-            fi
+          [ -n "$TAG" ] || { echo "Set release_tag input."; exit 1; }
+          mkdir -p work/out
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*.zip" --dir work/in
+          for f in work/in/*.zip; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            split -b 2G "$f" "work/out/${base}.part-"
+            sha256sum "$f" >> "work/out/SHA256SUMS.txt"
           done
-          ls -lh "$ROM_DIR/dist"
-
-      - name: Upload split ROM parts to GitHub Release
-        if: success()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: penguinos-a52sxq-${{ github.run_number }}
-          name: PenguinOS a52sxq Build #${{ github.run_number }}
-          generate_release_notes: true
-          files: |
-            ${{ inputs.rom_dir }}/dist/*.part-*
-            ${{ inputs.rom_dir }}/dist/SHA256SUMS.txt
+          ls -lh work/out
+          gh release upload "$TAG" work/out/* --repo "${{ github.repository }}" --clobber
