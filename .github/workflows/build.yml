@@ -1,22 +1,8 @@
-name: PenguinOS A52s 5G (a52sxq) Builder
+name: PenguinOS A52s 5G (a52sxq) Full Build
 
 on:
   workflow_dispatch:
     inputs:
-      step:
-        description: "Select build step to run"
-        required: true
-        type: choice
-        default: "1_check_space"
-        options:
-          - "1_check_space"
-          - "2_init_shallow_sync"
-          - "3_sync_a52sxq_trees"
-          - "4_adapt_tree_aospa"
-          - "5_stage_a_boot_dtbo_vbmeta"
-          - "6_stage_b_full_rom"
-          - "7_clean_intermediates"
-          - "8_split_and_upload_release"
       rom_dir:
         description: "Workspace path on runner"
         required: false
@@ -30,8 +16,8 @@ permissions:
   contents: write
 
 jobs:
-  penguin_build:
-    name: Run ${{ inputs.step }}
+  penguin_build_all:
+    name: Build PenguinOS (a52sxq)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -47,39 +33,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Free disk space on ubuntu-latest
-        if: inputs.step != '1_check_space'
-        shell: bash
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          df -h
-
-      - name: 1) Check disk space & RAM
-        if: inputs.step == '1_check_space'
+      - name: Free disk space & check resources
         shell: bash
         run: |
           set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           mkdir -p "$ROM_DIR"
           df -h "$ROM_DIR" /
           free -h
           nproc
 
-      - name: 2) Init & shallow-sync PenguinOS (celerity)
-        if: inputs.step == '2_init_shallow_sync'
+      - name: Install repo & build dependencies
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$ROM_DIR"
-          cd "$ROM_DIR"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git-lfs ccache curl python3
+          if ! command -v repo >/dev/null 2>&1; then
+            curl -s https://storage.googleapis.com/git-repo-downloads/repo | sudo tee /usr/local/bin/repo >/dev/null
+            sudo chmod a+rx /usr/local/bin/repo
+          fi
           git lfs install
+
+      - name: Init & shallow-sync PenguinOS (celerity)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ROM_DIR"
           if [ ! -d ".repo" ]; then
             repo init -u "$MANIFEST_URL" -b "$BRANCH" --depth=1 --git-lfs
           fi
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j4
           du -sh .repo
 
-      - name: 3) Write local_manifests/a52sxq.xml & sync device trees
-        if: inputs.step == '3_sync_a52sxq_trees'
+      - name: Write local_manifests/a52sxq.xml & sync device trees
         shell: bash
         run: |
           set -euo pipefail
@@ -99,24 +86,21 @@ jobs:
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j4
           ls -la device/samsung kernel/samsung vendor/samsung
 
-      - name: 4) Convert a52sxq device tree prefix to AOSPA
-        if: inputs.step == '4_adapt_tree_aospa'
+      - name: Convert a52sxq device tree prefix to AOSPA
         shell: bash
         run: |
           set -euo pipefail
           DEV_DIR="$ROM_DIR/device/samsung/$DEVICE"
-          [ -d "$DEV_DIR" ] \vert{}\vert{} { echo "Missing $DEV_DIR — run step 3 first."; exit 1; }
+          [ -d "$DEV_DIR" ] || { echo "Missing $DEV_DIR after sync."; exit 1; }
           if [ -f "$DEV_DIR/lineage_${DEVICE}.mk" ] && [ ! -f "$DEV_DIR/aospa_${DEVICE}.mk" ]; then
             cp "$DEV_DIR/lineage_${DEVICE}.mk" "$DEV_DIR/aospa_${DEVICE}.mk"
           fi
           if [ -f "$DEV_DIR/AndroidProducts.mk" ]; then
             sed -i "s/lineage_${DEVICE}/aospa_${DEVICE}/g" "$DEV_DIR/AndroidProducts.mk"
           fi
-          echo "=== Verify remaining vendor/lineage references ==="
           grep -rn "vendor/lineage" "$DEV_DIR" || echo "No vendor/lineage references found."
 
-      - name: 5) Stage A — Build bootimage, dtboimage, vbmeta
-        if: inputs.step == '5_stage_a_boot_dtbo_vbmeta'
+      - name: Stage A — Build bootimage, dtboimage, vbmeta
         shell: bash
         run: |
           set -euo pipefail
@@ -128,11 +112,44 @@ jobs:
           m bootimage dtboimage vbmeta 2>&1 | tee "$ROM_DIR/stage_a_build.log"
           ls -lh "$ROM_DIR/out/target/product/$DEVICE/"{boot,dtbo,vbmeta}*.img || true
 
-      - name: 6) Stage B — Full PenguinOS build (./rom-build.sh)
-        if: inputs.step == '6_stage_b_full_rom'
+      - name: Stage B — Full PenguinOS build (./rom-build.sh)
         shell: bash
         run: |
           set -euo pipefail
           cd "$ROM_DIR"
           chmod +x ./rom-build.sh
-          ./rom-build.sh "$DEVICE" 2>&1 \vert{} tee "$ROM_DIR
+          ./rom-build.sh "$DEVICE" 2>&1 | tee "$ROM_DIR/stage_b_build.log"
+          ls -lh "$ROM_DIR/out/target/product/$DEVICE/"*.zip
+
+      - name: Clean heavy intermediates
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$ROM_DIR/out/target/product/$DEVICE/obj/PACKAGING" \
+                 "$ROM_DIR/out/target/product/$DEVICE/obj/KERNEL_OBJ"
+          df -h "$ROM_DIR"
+
+      - name: Split ROM zip into 2G chunks & checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ROM_DIR/dist"
+          rm -f "$ROM_DIR/dist/"*.part-* "$ROM_DIR/dist/SHA256SUMS.txt"
+          for f in "$ROM_DIR/out/target/product/$DEVICE/"*.zip; do
+            if [ -f "$f" ]; then
+              split -b 2G "$f" "$ROM_DIR/dist/$(basename "$f").part-"
+              sha256sum "$f" >> "$ROM_DIR/dist/SHA256SUMS.txt"
+            fi
+          done
+          ls -lh "$ROM_DIR/dist"
+
+      - name: Upload split ROM parts to GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: penguinos-a52sxq-${{ github.run_number }}
+          name: PenguinOS a52sxq Build #${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            ${{ inputs.rom_dir }}/dist/*.part-*
+            ${{ inputs.rom_dir }}/dist/SHA256SUMS.txt
