@@ -1,12 +1,8 @@
-name: PenguinOS A52s 5G (Inventory & Guard)
+name: PenguinOS A52s 5G (Trimmed Manifest Generator)
 
 on:
   workflow_dispatch:
     inputs:
-      max_used_pct:
-        description: "Stop before disk usage reaches this percent"
-        required: false
-        default: "85"
       manifest_url:
         description: "Manifest repo URL"
         required: false
@@ -17,41 +13,78 @@ on:
         default: "celerity"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  inspect_and_guard:
+  build_trimmed_manifest:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Disk guard & full manifest XML readout
+      - name: Generate a52sxq trimmed local manifest
         shell: bash
         run: |
           set -euo pipefail
-          LIMIT="${{ inputs.max_used_pct }}"
-          USED_PCT="$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')"
-          echo "DISK_CHECK: used=${USED_PCT}% limit=${LIMIT}%"
           df -h /
-
-          if [ "$USED_PCT" -ge "$LIMIT" ]; then
-            echo "STOP_BEFORE_LIMIT: reached ${USED_PCT}% (limit ${LIMIT}%)"
-            exit 0
-          fi
-
-          mkdir -p /tmp/manifest_check
+          mkdir -p /tmp/manifest_check out_manifest
           git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.manifest_url }}" /tmp/manifest_check/manifest
 
-          echo "=== MANIFEST FILES ==="
-          find /tmp/manifest_check/manifest -maxdepth 3 -name "*.xml" | sort
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
 
-          echo "=== INCLUDES IN DEFAULT.XML ==="
-          grep -E '<include ' /tmp/manifest_check/manifest/default.xml || true
+          xml_files = glob.glob("/tmp/manifest_check/manifest/**/*.xml", recursive=True)
+          projects = []
+          for xf in xml_files:
+              try:
+                  root = ET.parse(xf).getroot()
+              except ET.ParseError:
+                  continue
+              for p in root.findall("project"):
+                  path = p.attrib.get("path", "")
+                  name = p.attrib.get("name", "")
+                  if path and name:
+                      projects.append((path, name))
 
-          echo "=== TOTAL PROJECTS (ALL XMLs) ==="
-          grep -rhoE '<project ' /tmp/manifest_check/manifest --include='*.xml' | wc -l
+          drop_prefixes = (
+              "kernel/prebuilt",
+              "device/generic/",
+              "device/google/",
+              "device/sample",
+              "device/linaro/",
+              "device/amlogic/",
+              "device/ti/",
+          )
 
-          echo "=== SAMPLE PROJECTS (FIRST 100) ==="
-          grep -rhE '<project ' /tmp/manifest_check/manifest --include='*.xml' | head -n 100 || true
+          path_to_name = {path: name for path, name in projects}
+          removals = sorted({path for path, _ in projects if path.startswith(drop_prefixes)})
+
+          out = ET.Element("manifest")
+          for name, path, rev in [
+              ("LineageOS/android_device_samsung_a52sxq", "device/samsung/a52sxq", "lineage-24.0"),
+              ("LineageOS/android_device_samsung_sm7325-common", "device/samsung/sm7325-common", "lineage-24.0"),
+              ("LineageOS/android_kernel_samsung_sm7325", "kernel/samsung/sm7325", "lineage-24.0"),
+              ("LineageOS/android_hardware_samsung", "hardware/samsung", "lineage-24.0"),
+              ("TheMuppets/proprietary_vendor_samsung_a52sxq", "vendor/samsung/a52sxq", "lineage-24.0"),
+              ("TheMuppets/proprietary_vendor_samsung_sm7325-common", "vendor/samsung/sm7325-common", "lineage-24.0"),
+          ]:
+              ET.SubElement(out, "project", name=name, path=path, remote="github", revision=rev)
+
+          for path in removals:
+              ET.SubElement(out, "remove-project", name=path_to_name[path])
+
+          tree = ET.ElementTree(out)
+          ET.indent(tree, space="  ")
+          tree.write("out_manifest/a52sxq.xml", encoding="utf-8", xml_declaration=True)
+          print(f"Total scanned projects: {len(projects)}")
+          print(f"Generated remove-project count: {len(removals)}")
+          PY
+
+          cat out_manifest/a52sxq.xml
+
+      - name: Upload trimmed local manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: a52sxq-trimmed-manifest
+          path: out_manifest/a52sxq.xml
