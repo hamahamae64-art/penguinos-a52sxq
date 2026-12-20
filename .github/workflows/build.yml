@@ -1,4 +1,4 @@
-name: PenguinOS A52s 5G (Trimmed Manifest Generator)
+name: PenguinOS A52s 5G (Manifest Audit & Prep)
 
 on:
   workflow_dispatch:
@@ -11,80 +11,98 @@ on:
         description: "Manifest branch"
         required: false
         default: "celerity"
+      local_manifest_path:
+        description: "Path to audited local manifest in this repo"
+        required: false
+        default: "local_manifests/a52sxq.xml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build_trimmed_manifest:
+  audit_manifest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Generate a52sxq trimmed local manifest
+      - name: Audit local_manifests/a52sxq.xml against upstream manifest
         shell: bash
         run: |
           set -euo pipefail
-          df -h /
-          mkdir -p /tmp/manifest_check out_manifest
-          git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.manifest_url }}" /tmp/manifest_check/manifest
+          LOCAL_XML="${{ inputs.local_manifest_path }}"
+          [ -f "$LOCAL_XML" ] || { echo "Missing $LOCAL_XML"; exit 1; }
 
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
+          mkdir -p /tmp/audit
+          git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.manifest_url }}" /tmp/audit/manifest
 
-          xml_files = glob.glob("/tmp/manifest_check/manifest/**/*.xml", recursive=True)
-          projects = []
-          for xf in xml_files:
+          python3 - <<PY
+          import glob, sys, xml.etree.ElementTree as ET
+
+          local_root = ET.parse("$LOCAL_XML").getroot()
+          added_projects = []
+          removed_names = []
+
+          for elem in local_root:
+              if elem.tag == "project":
+                  added_projects.append((elem.attrib.get("name", ""), elem.attrib.get("path", ""), elem.attrib.get("revision", "")))
+              elif elem.tag == "remove-project":
+                  removed_names.append(elem.attrib.get("name", ""))
+
+          upstream_names = set()
+          upstream_paths = set()
+          for xf in glob.glob("/tmp/audit/manifest/**/*.xml", recursive=True):
               try:
                   root = ET.parse(xf).getroot()
               except ET.ParseError:
                   continue
               for p in root.findall("project"):
-                  path = p.attrib.get("path", "")
-                  name = p.attrib.get("name", "")
-                  if path and name:
-                      projects.append((path, name))
+                  if "name" in p.attrib:
+                      upstream_names.add(p.attrib["name"])
+                  if "path" in p.attrib:
+                      upstream_paths.add(p.attrib["path"])
 
-          drop_prefixes = (
-              "kernel/prebuilt",
-              "device/generic/",
-              "device/google/",
-              "device/sample",
-              "device/linaro/",
-              "device/amlogic/",
-              "device/ti/",
-          )
+          missing_removals = [n for n in removed_names if n not in upstream_names]
+          path_collisions = [path for _, path, _ in added_projects if path in upstream_paths]
 
-          path_to_name = {path: name for path, name in projects}
-          removals = sorted({path for path, _ in projects if path.startswith(drop_prefixes)})
+          print(f"Added projects: {len(added_projects)}")
+          print(f"Remove-project entries: {len(removed_names)}")
+          print(f"Removals not found in upstream manifest: {len(missing_removals)}")
+          for n in missing_removals:
+              print("  MISSING_UPSTREAM_REMOVE:", n)
+          print(f"Added paths colliding with upstream manifest: {len(path_collisions)}")
+          for p in path_collisions:
+              print("  PATH_COLLISION:", p)
 
-          out = ET.Element("manifest")
-          for name, path, rev in [
-              ("LineageOS/android_device_samsung_a52sxq", "device/samsung/a52sxq", "lineage-24.0"),
-              ("LineageOS/android_device_samsung_sm7325-common", "device/samsung/sm7325-common", "lineage-24.0"),
-              ("LineageOS/android_kernel_samsung_sm7325", "kernel/samsung/sm7325", "lineage-24.0"),
-              ("LineageOS/android_hardware_samsung", "hardware/samsung", "lineage-24.0"),
-              ("TheMuppets/proprietary_vendor_samsung_a52sxq", "vendor/samsung/a52sxq", "lineage-24.0"),
-              ("TheMuppets/proprietary_vendor_samsung_sm7325-common", "vendor/samsung/sm7325-common", "lineage-24.0"),
-          ]:
-              ET.SubElement(out, "project", name=name, path=path, remote="github", revision=rev)
-
-          for path in removals:
-              ET.SubElement(out, "remove-project", name=path_to_name[path])
-
-          tree = ET.ElementTree(out)
-          ET.indent(tree, space="  ")
-          tree.write("out_manifest/a52sxq.xml", encoding="utf-8", xml_declaration=True)
-          print(f"Total scanned projects: {len(projects)}")
-          print(f"Generated remove-project count: {len(removals)}")
+          if len(set(removed_names)) != len(removed_names):
+              print("WARNING: Duplicate remove-project names detected.")
+              sys.exit(1)
           PY
 
-          cat out_manifest/a52sxq.xml
+      - name: Check remote branch reachability for added device trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess, xml.etree.ElementTree as ET
 
-      - name: Upload trimmed local manifest artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: a52sxq-trimmed-manifest
-          path: out_manifest/a52sxq.xml
+          root = ET.parse("${{ inputs.local_manifest_path }}").getroot()
+          failed = 0
+          for elem in root.findall("project"):
+              name = elem.attrib.get("name", "")
+              rev = elem.attrib.get("revision", "")
+              remote = elem.attrib.get("remote", "github")
+              if remote != "github" or not name:
+                  continue
+              url = f"https://github.com/{name}.git"
+              cmd = ["git", "ls-remote", "--heads", url, f"refs/heads/{rev}"]
+              res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+              if res.returncode != 0 or not res.stdout.strip():
+                  print(f"UNREACHABLE: {name} @ {rev}")
+                  failed += 1
+              else:
+                  print(f"OK: {name} @ {rev}")
+          if failed:
+              print(f"Total unreachable refs: {failed}")
+          PY
