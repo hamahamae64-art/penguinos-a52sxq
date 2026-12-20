@@ -1,33 +1,167 @@
-name: PenguinOS Build
+name: PenguinOS A52s 5G (a52sxq) Builder
 
 on:
   workflow_dispatch:
     inputs:
-      device:
-        description: "Target device codename (e.g., sky, marble)"
+      step:
+        description: "Select build step to run"
         required: true
-        default: "marble"
-      branch:
-        description: "Manifest branch"
-        required: true
-        default: "celerity"
+        type: choice
+        default: "1_check_space"
+        options:
+          - "1_check_space"
+          - "2_init_shallow_sync"
+          - "3_sync_a52sxq_trees"
+          - "4_adapt_tree_aospa"
+          - "5_stage_a_boot_dtbo_vbmeta"
+          - "6_stage_b_full_rom"
+          - "7_clean_intermediates"
+          - "8_split_and_upload_release"
+      rom_dir:
+        description: "Absolute path to workspace on runner"
+        required: false
+        default: "/home/runner/android/penguinos"
+      lunch_target:
+        description: "Lunch target for Stage A"
+        required: false
+        default: "aospa_a52sxq-userdebug"
+
+permissions:
+  contents: write
 
 jobs:
-  build:
-    runs-on: self-hosted
-    steps:
-      - name: Sync PenguinOS manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/penguinos"
-          cd "$HOME/penguinos"
-          repo init -u https://github.com/Project-PenguinOS/manifest -b "${{ inputs.branch }}" --git-lfs
-          repo sync --current-branch --no-tags -j4
+  penguin_build:
+    name: Run ${{ inputs.step }}
+    runs-on: [self-hosted, linux, x64, rom-builder]
+    timeout-minutes: 720
+    env:
+      ROM_DIR: ${{ inputs.rom_dir }}
+      DEVICE: a52sxq
+      MANIFEST_URL: https://github.com/Project-PenguinOS/manifest
+      BRANCH: celerity
+      LUNCH_TARGET: ${{ inputs.lunch_target }}
+      USE_CCACHE: "1"
+      CCACHE_EXEC: /usr/bin/ccache
 
-      - name: Build ROM
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 1) Check disk space & RAM
+        if: inputs.step == '1_check_space'
         shell: bash
         run: |
           set -euo pipefail
-          cd "$HOME/penguinos"
-          ./rom-build.sh "${{ inputs.device }}"
+          mkdir -p "$ROM_DIR"
+          df -h "$ROM_DIR" /
+          free -h
+          nproc
+
+      - name: 2) Init & shallow-sync PenguinOS (celerity)
+        if: inputs.step == '2_init_shallow_sync'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ROM_DIR"
+          cd "$ROM_DIR"
+          git lfs install
+          if [ ! -d ".repo" ]; then
+            repo init -u "$MANIFEST_URL" -b "$BRANCH" --depth=1 --git-lfs
+          fi
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j4
+          du -sh .repo
+
+      - name: 3) Write local_manifests/a52sxq.xml & sync device trees
+        if: inputs.step == '3_sync_a52sxq_trees'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ROM_DIR/.repo/local_manifests"
+          cat > "$ROM_DIR/.repo/local_manifests/a52sxq.xml" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <project name="LineageOS/android_device_samsung_a52sxq" path="device/samsung/a52sxq" remote="github" revision="lineage-24.0" />
+            <project name="LineageOS/android_device_samsung_sm7325-common" path="device/samsung/sm7325-common" remote="github" revision="lineage-24.0" />
+            <project name="LineageOS/android_kernel_samsung_sm7325" path="kernel/samsung/sm7325" remote="github" revision="lineage-24.0" />
+            <project name="LineageOS/android_hardware_samsung" path="hardware/samsung" remote="github" revision="lineage-24.0" />
+            <project name="TheMuppets/proprietary_vendor_samsung_a52sxq" path="vendor/samsung/a52sxq" remote="github" revision="lineage-24.0" />
+            <project name="TheMuppets/proprietary_vendor_samsung_sm7325-common" path="vendor/samsung/sm7325-common" remote="github" revision="lineage-24.0" />
+          </manifest>
+          EOF
+          cd "$ROM_DIR"
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j4
+          ls -la device/samsung kernel/samsung vendor/samsung
+
+      - name: 4) Convert a52sxq device tree prefix to AOSPA
+        if: inputs.step == '4_adapt_tree_aospa'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEV_DIR="$ROM_DIR/device/samsung/$DEVICE"
+          [ -d "$DEV_DIR" ] || { echo "Missing $DEV_DIR — run step 3 first."; exit 1; }
+          if [ -f "$DEV_DIR/lineage_${DEVICE}.mk" ] && [ ! -f "$DEV_DIR/aospa_${DEVICE}.mk" ]; then
+            cp "$DEV_DIR/lineage_${DEVICE}.mk" "$DEV_DIR/aospa_${DEVICE}.mk"
+          fi
+          if [ -f "$DEV_DIR/AndroidProducts.mk" ]; then
+            sed -i "s/lineage_${DEVICE}/aospa_${DEVICE}/g" "$DEV_DIR/AndroidProducts.mk"
+          fi
+          echo "=== Verify remaining vendor/lineage references ==="
+          grep -rn "vendor/lineage" "$DEV_DIR" || echo "No vendor/lineage references found."
+
+      - name: 5) Stage A — Build bootimage, dtboimage, vbmeta
+        if: inputs.step == '5_stage_a_boot_dtbo_vbmeta'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ROM_DIR"
+          set +u
+          source build/envsetup.sh
+          lunch "$LUNCH_TARGET"
+          set -u
+          m bootimage dtboimage vbmeta 2>&1 | tee "$ROM_DIR/stage_a_build.log"
+          ls -lh "$ROM_DIR/out/target/product/$DEVICE/"{boot,dtbo,vbmeta}*.img || true
+
+      - name: 6) Stage B — Full PenguinOS build (./rom-build.sh)
+        if: inputs.step == '6_stage_b_full_rom'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ROM_DIR"
+          chmod +x ./rom-build.sh
+          ./rom-build.sh "$DEVICE" 2>&1 | tee "$ROM_DIR/stage_b_build.log"
+          ls -lh "$ROM_DIR/out/target/product/$DEVICE/"*.zip
+
+      - name: 7) Clean heavy intermediates (keep final zip & images)
+        if: inputs.step == '7_clean_intermediates'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$ROM_DIR/out/target/product/$DEVICE/obj/PACKAGING" \
+                 "$ROM_DIR/out/target/product/$DEVICE/obj/KERNEL_OBJ"
+          df -h "$ROM_DIR"
+
+      - name: 8) Split ROM zip into 2G chunks
+        if: inputs.step == '8_split_and_upload_release'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ROM_DIR/dist"
+          rm -f "$ROM_DIR/dist/"*.part-* "$ROM_DIR/dist/SHA256SUMS.txt"
+          for f in "$ROM_DIR/out/target/product/$DEVICE/"*.zip; do
+            if [ -f "$f" ]; then
+              split -b 2G "$f" "$ROM_DIR/dist/$(basename "$f").part-"
+              sha256sum "$f" >> "$ROM_DIR/dist/SHA256SUMS.txt"
+            fi
+          done
+          ls -lh "$ROM_DIR/dist"
+
+      - name: Upload split ROM parts to GitHub Release
+        if: inputs.step == '8_split_and_upload_release' && success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: penguinos-a52sxq-${{ github.run_number }}
+          name: PenguinOS a52sxq Build #${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            ${{ inputs.rom_dir }}/dist/*.part-*
+            ${{ inputs.rom_dir }}/dist/SHA256SUMS.txt
