@@ -1,108 +1,262 @@
-name: PenguinOS A52s 5G (Manifest Audit & Prep)
+name: PenguinOS A52s 5G (Full Workflow)
 
 on:
   workflow_dispatch:
     inputs:
-      manifest_url:
-        description: "Manifest repo URL"
+      lane:
+        description: "hosted_audit = audit local_manifests/a52sxq.xml | release_split = split release zip | self_hosted_build = full Linux build"
+        required: true
+        type: choice
+        default: "hosted_audit"
+        options:
+          - "hosted_audit"
+          - "release_split"
+          - "self_hosted_build"
+      rom_dir:
+        description: "Persistent Linux build directory (self_hosted_build only)"
         required: false
-        default: "https://github.com/Project-PenguinOS/manifest"
-      branch:
-        description: "Manifest branch"
+        default: "/mnt/penguinos"
+      lunch_target:
+        description: "Lunch target (self_hosted_build only)"
         required: false
-        default: "celerity"
-      local_manifest_path:
-        description: "Path to audited local manifest in this repo"
+        default: "aospa_a52sxq-userdebug"
+      chunk_size:
+        description: "Chunk size for split -b (release_split & self_hosted_build)"
         required: false
-        default: "local_manifests/a52sxq.xml"
+        default: "2G"
+      jobs:
+        description: "repo sync parallel jobs (self_hosted_build only)"
+        required: false
+        default: "4"
+      release_tag:
+        description: "Existing GitHub Release tag (release_split only)"
+        required: false
+        default: ""
+      ccache_max:
+        description: "Max ccache size on self-hosted runner (e.g. 25G, 0 to disable)"
+        required: false
+        default: "25G"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  audit_manifest:
+  hosted_lane:
+    if: inputs.lane == 'hosted_audit' || inputs.lane == 'release_split'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Audit local_manifests/a52sxq.xml against upstream manifest
+      - name: Audit local_manifests/a52sxq.xml
+        if: inputs.lane == 'hosted_audit'
         shell: bash
         run: |
           set -euo pipefail
-          LOCAL_XML="${{ inputs.local_manifest_path }}"
+          df -h /
+          LOCAL_XML="local_manifests/a52sxq.xml"
           [ -f "$LOCAL_XML" ] || { echo "Missing $LOCAL_XML"; exit 1; }
 
           mkdir -p /tmp/audit
-          git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.manifest_url }}" /tmp/audit/manifest
+          git clone --depth=1 -b celerity https://github.com/Project-PenguinOS/manifest /tmp/audit/manifest
 
-          python3 - <<PY
-          import glob, sys, xml.etree.ElementTree as ET
+          python3 - <<'PY'
+          import glob, subprocess, sys, xml.etree.ElementTree as ET
 
-          local_root = ET.parse("$LOCAL_XML").getroot()
-          added_projects = []
-          removed_names = []
+          root = ET.parse("local_manifests/a52sxq.xml").getroot()
+          added = [
+              (e.attrib.get("name", ""), e.attrib.get("path", ""), e.attrib.get("revision", ""))
+              for e in root.findall("project")
+          ]
+          removed = [e.attrib.get("name", "") for e in root.findall("remove-project")]
 
-          for elem in local_root:
-              if elem.tag == "project":
-                  added_projects.append((elem.attrib.get("name", ""), elem.attrib.get("path", ""), elem.attrib.get("revision", "")))
-              elif elem.tag == "remove-project":
-                  removed_names.append(elem.attrib.get("name", ""))
-
-          upstream_names = set()
-          upstream_paths = set()
+          up_names, up_paths = set(), set()
           for xf in glob.glob("/tmp/audit/manifest/**/*.xml", recursive=True):
               try:
-                  root = ET.parse(xf).getroot()
+                  r = ET.parse(xf).getroot()
               except ET.ParseError:
                   continue
-              for p in root.findall("project"):
+              for p in r.findall("project"):
                   if "name" in p.attrib:
-                      upstream_names.add(p.attrib["name"])
+                      up_names.add(p.attrib["name"])
                   if "path" in p.attrib:
-                      upstream_paths.add(p.attrib["path"])
+                      up_paths.add(p.attrib["path"])
 
-          missing_removals = [n for n in removed_names if n not in upstream_names]
-          path_collisions = [path for _, path, _ in added_projects if path in upstream_paths]
-
-          print(f"Added projects: {len(added_projects)}")
-          print(f"Remove-project entries: {len(removed_names)}")
-          print(f"Removals not found in upstream manifest: {len(missing_removals)}")
-          for n in missing_removals:
-              print("  MISSING_UPSTREAM_REMOVE:", n)
-          print(f"Added paths colliding with upstream manifest: {len(path_collisions)}")
-          for p in path_collisions:
-              print("  PATH_COLLISION:", p)
-
-          if len(set(removed_names)) != len(removed_names):
-              print("WARNING: Duplicate remove-project names detected.")
+          missing = [n for n in removed if n not in up_names]
+          collisions = [path for _, path, _ in added if path in up_paths]
+          print(
+              f"ADDED={len(added)} REMOVED={len(removed)} "
+              f"MISSING_UPSTREAM={len(missing)} COLLISIONS={len(collisions)}"
+          )
+          for n in missing:
+              print("MISSING_UPSTREAM_REMOVE:", n)
+          for p in collisions:
+              print("PATH_COLLISION:", p)
+          if len(set(removed)) != len(removed):
               sys.exit(1)
-          PY
 
-      - name: Check remote branch reachability for added device trees
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import subprocess, xml.etree.ElementTree as ET
-
-          root = ET.parse("${{ inputs.local_manifest_path }}").getroot()
           failed = 0
-          for elem in root.findall("project"):
-              name = elem.attrib.get("name", "")
-              rev = elem.attrib.get("revision", "")
-              remote = elem.attrib.get("remote", "github")
-              if remote != "github" or not name:
-                  continue
+          for name, path, rev in added:
               url = f"https://github.com/{name}.git"
-              cmd = ["git", "ls-remote", "--heads", url, f"refs/heads/{rev}"]
-              res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+              res = subprocess.run(
+                  ["git", "ls-remote", "--heads", url, f"refs/heads/{rev}"],
+                  capture_output=True,
+                  text=True,
+                  timeout=30,
+              )
               if res.returncode != 0 or not res.stdout.strip():
                   print(f"UNREACHABLE: {name} @ {rev}")
                   failed += 1
               else:
                   print(f"OK: {name} @ {rev}")
           if failed:
-              print(f"Total unreachable refs: {failed}")
+              sys.exit(1)
           PY
+
+          rm -rf /tmp/audit
+          df -h /
+
+      - name: Split existing release zip into chunks
+        if: inputs.lane == 'release_split'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          CHUNK: ${{ inputs.chunk_size }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "$TAG" ] || { echo "Set release_tag"; exit 1; }
+          mkdir -p work/in work/out
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*.zip" --dir work/in
+          shopt -s nullglob
+          zips=(work/in/*.zip)
+          [ "${#zips[@]}" -gt 0 ] || { echo "No .zip found on $TAG"; exit 1; }
+          : > "work/out/SHA256SUMS.txt"
+          for f in "${zips[@]}"; do
+            base="$(basename "$f")"
+            split -b "$CHUNK" "$f" "work/out/${base}.part-"
+            sha256sum "$f" >> "work/out/SHA256SUMS.txt"
+          done
+          ls -lh work/out
+          gh release upload "$TAG" work/out/* --repo "${{ github.repository }}" --clobber
+          rm -rf work/in
+          df -h /
+
+  self_hosted_build:
+    if: inputs.lane == 'self_hosted_build'
+    runs-on: self-hosted
+    timeout-minutes: 720
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Full Linux build with disk-space guards & cleanup
+        shell: bash
+        env:
+          ROM_DIR: ${{ inputs.rom_dir }}
+          LUNCH_TARGET: ${{ inputs.lunch_target }}
+          CHUNK: ${{ inputs.chunk_size }}
+          JOBS: ${{ inputs.jobs }}
+          CCACHE_MAX: ${{ inputs.ccache_max }}
+          REPO_LOCAL_MANIFEST: ${{ github.workspace }}/local_manifests/a52sxq.xml
+        run: |
+          set -euo pipefail
+
+          DEVICE="a52sxq"
+          MANIFEST_URL="https://github.com/Project-PenguinOS/manifest"
+          BRANCH="celerity"
+          LOCAL_MANIFEST_SRC="https://raw.githubusercontent.com/hamahamae64-art/penguinos-a52sxq/main/local_manifests/a52sxq.xml"
+
+          echo "=== BEFORE CLEANUP ==="
+          df -h /
+          df -h "$ROM_DIR" 2>/dev/null || true
+
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf imagemagick lib32ncurses-dev lib32z1-dev \
+            libelf-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev \
+            libxml2 libxml2-utils lzop pngcheck rsync schedtool squashfs-tools \
+            unzip xsltproc zip zlib1g-dev repo
+
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* /tmp/*
+
+          git lfs install
+          mkdir -p "$ROM_DIR/.repo/local_manifests" "$ROM_DIR/dist"
+
+          export USE_CCACHE=1
+          export CCACHE_DIR="$ROM_DIR/.ccache"
+          if command -v ccache >/dev/null 2>&1; then
+            if [ "$CCACHE_MAX" = "0" ]; then
+              ccache -C || true
+            else
+              ccache -M "$CCACHE_MAX" || true
+            fi
+          fi
+
+          cd "$ROM_DIR"
+          if [ ! -d ".repo" ]; then
+            repo init -u "$MANIFEST_URL" -b "$BRANCH" --git-lfs
+          fi
+
+          if [ -f "$REPO_LOCAL_MANIFEST" ]; then
+            cp "$REPO_LOCAL_MANIFEST" "$ROM_DIR/.repo/local_manifests/a52sxq.xml"
+          else
+            curl -fsSL "$LOCAL_MANIFEST_SRC" -o "$ROM_DIR/.repo/local_manifests/a52sxq.xml"
+          fi
+
+          repo sync -c --no-tags --force-sync -j"$JOBS"
+          find "$ROM_DIR/.repo" -name "*.tmp" -o -name "*.lock" -delete 2>/dev/null || true
+
+          DEV_DIR="$ROM_DIR/device/samsung/$DEVICE"
+          if [ -f "$DEV_DIR/lineage_${DEVICE}.mk" ] && [ ! -f "$DEV_DIR/aospa_${DEVICE}.mk" ]; then
+            cp "$DEV_DIR/lineage_${DEVICE}.mk" "$DEV_DIR/aospa_${DEVICE}.mk"
+          fi
+          if [ -f "$DEV_DIR/AndroidProducts.mk" ]; then
+            sed -i "s/lineage_${DEVICE}/aospa_${DEVICE}/g" "$DEV_DIR/AndroidProducts.mk"
+          fi
+
+          set +u
+          source build/envsetup.sh
+          lunch "$LUNCH_TARGET"
+          set -u
+
+          m bootimage dtboimage vbmeta 2>&1 | tee "$ROM_DIR/stage_a_build.log"
+
+          if [ -x ./rom-build.sh ]; then
+            ./rom-build.sh "$DEVICE" 2>&1 | tee "$ROM_DIR/stage_b_build.log"
+          else
+            mka bacon 2>&1 | tee "$ROM_DIR/stage_b_build.log"
+          fi
+
+          rm -rf "$ROM_DIR/out/target/product/$DEVICE/obj/PACKAGING" \
+                 "$ROM_DIR/out/target/product/$DEVICE/obj/KERNEL_OBJ" \
+                 "$ROM_DIR/out/soong/.intermediates" 2>/dev/null || true
+
+          shopt -s nullglob
+          zips=("$ROM_DIR/out/target/product/$DEVICE/"*.zip)
+          if [ "${#zips[@]}" -gt 0 ]; then
+            : > "$ROM_DIR/dist/SHA256SUMS.txt"
+            for f in "${zips[@]}"; do
+              base="$(basename "$f")"
+              split -b "$CHUNK" "$f" "$ROM_DIR/dist/${base}.part-"
+              sha256sum "$f" >> "$ROM_DIR/dist/SHA256SUMS.txt"
+            done
+          fi
+
+          echo "=== AFTER BUILD & CLEANUP ==="
+          df -h "$ROM_DIR" 2>/dev/null || df -h /
+          ls -lh "$ROM_DIR/dist"
+
+      - name: Publish split chunks to GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: penguinos-a52sxq-${{ github.run_number }}
+          name: PenguinOS a52sxq Build #${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            ${{ inputs.rom_dir }}/dist/*.part-*
+            ${{ inputs.rom_dir }}/dist/SHA256SUMS.txt
