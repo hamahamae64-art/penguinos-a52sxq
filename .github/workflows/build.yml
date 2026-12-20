@@ -27,7 +27,7 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Disk guard & manifest tree readout
+      - name: Disk guard & full manifest XML readout
         shell: bash
         run: |
           set -euo pipefail
@@ -43,9 +43,15 @@ jobs:
 
           mkdir -p /tmp/manifest_check
           git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.manifest_url }}" /tmp/manifest_check/manifest
-          echo "=== DEFAULT.XML PROJECTS ==="
-          grep -E '<project ' /tmp/manifest_check/manifest/default.xml | head -n 120 || true
-          echo "=== TOTAL PROJECTS ==="
-          grep -c '<project ' /tmp/manifest_check/manifest/default.xml || true
-          echo "=== REPO FILES ==="
-          find . -maxdepth 4 -not -path './.git*' | sort
+
+          echo "=== MANIFEST FILES ==="
+          find /tmp/manifest_check/manifest -maxdepth 3 -name "*.xml" | sort
+
+          echo "=== INCLUDES IN DEFAULT.XML ==="
+          grep -E '<include ' /tmp/manifest_check/manifest/default.xml || true
+
+          echo "=== TOTAL PROJECTS (ALL XMLs) ==="
+          grep -rhoE '<project ' /tmp/manifest_check/manifest --include='*.xml' | wc -l
+
+          echo "=== SAMPLE PROJECTS (FIRST 100) ==="
+          grep -rhE '<project ' /tmp/manifest_check/manifest --include='*.xml' | head -n 100 || true
