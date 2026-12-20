@@ -1,262 +1,297 @@
-name: PenguinOS A52s 5G (Full Workflow)
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Vice Drift 3D — Daily Slice</title>
+  <style>
+    * { box-sizing: border-box; touch-action: none; -webkit-user-select: none; user-select: none; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #090614; color: #fff; font-family: system-ui, -apple-system, sans-serif; }
+    #hud {
+      position: fixed; inset: 14px 14px auto 14px; display: flex; justify-content: space-between; gap: 10px;
+      pointer-events: none; z-index: 10;
+    }
+    .pill {
+      background: rgba(15, 10, 32, 0.72); border: 1px solid rgba(255, 92, 200, 0.45);
+      backdrop-filter: blur(8px); border-radius: 14px; padding: 8px 12px; font-size: 13px; line-height: 1.25;
+    }
+    .pill strong { display: block; font-size: 16px; color: #4df5ff; }
+    #banner {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      background: rgba(12, 8, 26, 0.92); border: 1px solid #ff4fd8; border-radius: 18px;
+      padding: 20px 24px; text-align: center; max-width: 340px; z-index: 20; display: none;
+    }
+    #banner button {
+      margin-top: 14px; border: 0; border-radius: 12px; padding: 10px 18px;
+      background: linear-gradient(90deg, #ff4fd8, #4df5ff); color: #090614; font-weight: 700; cursor: pointer;
+    }
+    #controls {
+      position: fixed; inset: auto 14px 16px 14px; display: flex; justify-content: space-between; align-items: flex-end;
+      z-index: 10; pointer-events: none;
+    }
+    .pad { display: flex; gap: 10px; pointer-events: auto; }
+    .btn {
+      width: 64px; height: 64px; border-radius: 18px; border: 1px solid rgba(77, 245, 255, 0.45);
+      background: rgba(16, 12, 36, 0.78); color: #fff; font-weight: 700; font-size: 14px;
+      display: grid; place-items: center;
+    }
+    .btn.active { background: rgba(255, 79, 216, 0.45); border-color: #ff4fd8; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div class="pill">DAILY TARGET<strong id="gates">0 / 6</strong></div>
+    <div class="pill">TIME<strong id="timer">45.0s</strong></div>
+    <div class="pill">STREAK<strong id="streak">0d</strong></div>
+  </div>
 
-on:
-  workflow_dispatch:
-    inputs:
-      lane:
-        description: "hosted_audit = audit local_manifests/a52sxq.xml | release_split = split release zip | self_hosted_build = full Linux build"
-        required: true
-        type: choice
-        default: "hosted_audit"
-        options:
-          - "hosted_audit"
-          - "release_split"
-          - "self_hosted_build"
-      rom_dir:
-        description: "Persistent Linux build directory (self_hosted_build only)"
-        required: false
-        default: "/mnt/penguinos"
-      lunch_target:
-        description: "Lunch target (self_hosted_build only)"
-        required: false
-        default: "aospa_a52sxq-userdebug"
-      chunk_size:
-        description: "Chunk size for split -b (release_split & self_hosted_build)"
-        required: false
-        default: "2G"
-      jobs:
-        description: "repo sync parallel jobs (self_hosted_build only)"
-        required: false
-        default: "4"
-      release_tag:
-        description: "Existing GitHub Release tag (release_split only)"
-        required: false
-        default: ""
-      ccache_max:
-        description: "Max ccache size on self-hosted runner (e.g. 25G, 0 to disable)"
-        required: false
-        default: "25G"
+  <div id="banner">
+    <div id="bannerTitle" style="font-size:20px;font-weight:800;color:#4df5ff;">DAY RUN COMPLETE</div>
+    <div id="bannerSub" style="margin-top:6px;font-size:13px;opacity:.9;"></div>
+    <button id="retryBtn" type="button">Run Again</button>
+  </div>
 
-permissions:
-  contents: write
+  <div id="controls">
+    <div class="pad">
+      <div class="btn" id="btnLeft">◀</div>
+      <div class="btn" id="btnRight">▶</div>
+    </div>
+    <div class="pad">
+      <div class="btn" id="btnBrake">BRK</div>
+      <div class="btn" id="btnGas">GAS</div>
+    </div>
+  </div>
 
-jobs:
-  hosted_lane:
-    if: inputs.lane == 'hosted_audit' || inputs.lane == 'release_split'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+  <script type="module">
+    import * as THREE from 'three';
 
-      - name: Audit local_manifests/a52sxq.xml
-        if: inputs.lane == 'hosted_audit'
-        shell: bash
-        run: |
-          set -euo pipefail
-          df -h /
-          LOCAL_XML="local_manifests/a52sxq.xml"
-          [ -f "$LOCAL_XML" ] || { echo "Missing $LOCAL_XML"; exit 1; }
+    // Deterministic daily seed from YYYY-MM-DD
+    const now = new Date();
+    const dayKey = now.toISOString().slice(0, 10);
+    let seed = [...dayKey].reduce((a, c) => ((a * 31) + c.charCodeAt(0)) >>> 0, 7);
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
-          mkdir -p /tmp/audit
-          git clone --depth=1 -b celerity https://github.com/Project-PenguinOS/manifest /tmp/audit/manifest
+    // Daily streak state
+    const storeKey = 'vice_drift_3d_v1';
+    const saved = JSON.parse(localStorage.getItem(storeKey) || '{"streak":0,"lastWin":""}');
+    const streakEl = document.getElementById('streak');
+    streakEl.textContent = `${saved.streak}d`;
 
-          python3 - <<'PY'
-          import glob, subprocess, sys, xml.etree.ElementTree as ET
+    // Web Audio synth (unlocks on first touch/key)
+    let audioCtx, osc;
+    function ensureAudio() {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        audioCtx = new Ctx();
+        osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = 65;
+        gain.gain.value = 0.025;
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    }
+    function beep(freq = 620, dur = 0.12) {
+      if (!audioCtx) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = freq;
+      g.gain.value = 0.09;
+      o.connect(g).connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + dur);
+    }
 
-          root = ET.parse("local_manifests/a52sxq.xml").getroot()
-          added = [
-              (e.attrib.get("name", ""), e.attrib.get("path", ""), e.attrib.get("revision", ""))
-              for e in root.findall("project")
-          ]
-          removed = [e.attrib.get("name", "") for e in root.findall("remove-project")]
+    // Scene setup (mobile-safe DPR & fog)
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c071d);
+    scene.fog = new THREE.FogExp2(0x0c071d, 0.011);
 
-          up_names, up_paths = set(), set()
-          for xf in glob.glob("/tmp/audit/manifest/**/*.xml", recursive=True):
-              try:
-                  r = ET.parse(xf).getroot()
-              except ET.ParseError:
-                  continue
-              for p in r.findall("project"):
-                  if "name" in p.attrib:
-                      up_names.add(p.attrib["name"])
-                  if "path" in p.attrib:
-                      up_paths.add(p.attrib["path"])
+    const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.5, 220);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
 
-          missing = [n for n in removed if n not in up_names]
-          collisions = [path for _, path, _ in added if path in up_paths]
-          print(
-              f"ADDED={len(added)} REMOVED={len(removed)} "
-              f"MISSING_UPSTREAM={len(missing)} COLLISIONS={len(collisions)}"
-          )
-          for n in missing:
-              print("MISSING_UPSTREAM_REMOVE:", n)
-          for p in collisions:
-              print("PATH_COLLISION:", p)
-          if len(set(removed)) != len(removed):
-              sys.exit(1)
+    scene.add(new THREE.HemisphereLight(0xff77e9, 0x1b2b5e, 1.25));
+    const dirLight = new THREE.DirectionalLight(0x4df5ff, 1.1);
+    dirLight.position.set(25, 45, 20);
+    scene.add(dirLight);
 
-          failed = 0
-          for name, path, rev in added:
-              url = f"https://github.com/{name}.git"
-              res = subprocess.run(
-                  ["git", "ls-remote", "--heads", url, f"refs/heads/{rev}"],
-                  capture_output=True,
-                  text=True,
-                  timeout=30,
-              )
-              if res.returncode != 0 or not res.stdout.strip():
-                  print(f"UNREACHABLE: {name} @ {rev}")
-                  failed += 1
-              else:
-                  print(f"OK: {name} @ {rev}")
-          if failed:
-              sys.exit(1)
-          PY
+    // Coastal boulevard ground + instanced neon blocks
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({ color: 0x161229, roughness: 0.85 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
 
-          rm -rf /tmp/audit
-          df -h /
+    const grid = new THREE.GridHelper(240, 48, 0xff4fd8, 0x263366);
+    grid.position.y = 0.05;
+    scene.add(grid);
 
-      - name: Split existing release zip into chunks
-        if: inputs.lane == 'release_split'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
-          CHUNK: ${{ inputs.chunk_size }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [ -n "$TAG" ] || { echo "Set release_tag"; exit 1; }
-          mkdir -p work/in work/out
-          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*.zip" --dir work/in
-          shopt -s nullglob
-          zips=(work/in/*.zip)
-          [ "${#zips[@]}" -gt 0 ] || { echo "No .zip found on $TAG"; exit 1; }
-          : > "work/out/SHA256SUMS.txt"
-          for f in "${zips[@]}"; do
-            base="$(basename "$f")"
-            split -b "$CHUNK" "$f" "work/out/${base}.part-"
-            sha256sum "$f" >> "work/out/SHA256SUMS.txt"
-          done
-          ls -lh work/out
-          gh release upload "$TAG" work/out/* --repo "${{ github.repository }}" --clobber
-          rm -rf work/in
-          df -h /
+    const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+    const blockMat = new THREE.MeshStandardMaterial({ color: 0x241b44, roughness: 0.6 });
+    const count = 90;
+    const buildings = new THREE.InstancedMesh(blockGeo, blockMat, count);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+      let x = (rand() - 0.5) * 190;
+      let z = (rand() - 0.5) * 190;
+      if (Math.abs(x) < 16) x += x >= 0 ? 22 : -22;
+      const h = 8 + rand() * 34;
+      const w = 7 + rand() * 11;
+      dummy.position.set(x, h / 2, z);
+      dummy.scale.set(w, h, w);
+      dummy.updateMatrix();
+      buildings.setMatrixAt(i, dummy.matrix);
+    }
+    scene.add(buildings);
 
-  self_hosted_build:
-    if: inputs.lane == 'self_hosted_build'
-    runs-on: self-hosted
-    timeout-minutes: 720
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+    // Player car
+    const car = new THREE.Group();
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 0.85, 4.3),
+      new THREE.MeshStandardMaterial({ color: 0xff4fd8, metalness: 0.35, roughness: 0.3 })
+    );
+    chassis.position.y = 0.75;
+    car.add(chassis);
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 0.65, 2.0),
+      new THREE.MeshStandardMaterial({ color: 0x4df5ff, emissive: 0x0b3a4a, roughness: 0.2 })
+    );
+    cabin.position.set(0, 1.35, -0.2);
+    car.add(cabin);
+    scene.add(car);
 
-      - name: Full Linux build with disk-space guards & cleanup
-        shell: bash
-        env:
-          ROM_DIR: ${{ inputs.rom_dir }}
-          LUNCH_TARGET: ${{ inputs.lunch_target }}
-          CHUNK: ${{ inputs.chunk_size }}
-          JOBS: ${{ inputs.jobs }}
-          CCACHE_MAX: ${{ inputs.ccache_max }}
-          REPO_LOCAL_MANIFEST: ${{ github.workspace }}/local_manifests/a52sxq.xml
-        run: |
-          set -euo pipefail
+    // Daily checkpoints (6 glowing beacons)
+    const TOTAL_GATES = 6;
+    const gates = [];
+    const gateGeo = new THREE.CylinderGeometry(3.4, 3.4, 0.35, 20);
+    for (let i = 0; i < TOTAL_GATES; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x4df5ff, transparent: true, opacity: 0.55 });
+      const mesh = new THREE.Mesh(gateGeo, mat);
+      mesh.position.set((rand() - 0.5) * 110, 0.2, (rand() - 0.5) * 110);
+      scene.add(mesh);
+      gates.push({ mesh, hit: false });
+    }
 
-          DEVICE="a52sxq"
-          MANIFEST_URL="https://github.com/Project-PenguinOS/manifest"
-          BRANCH="celerity"
-          LOCAL_MANIFEST_SRC="https://raw.githubusercontent.com/hamahamae64-art/penguinos-a52sxq/main/local_manifests/a52sxq.xml"
+    // Input state
+    const keys = { left: false, right: false, gas: false, brake: false };
+    const bindHold = (id, key) => {
+      const el = document.getElementById(id);
+      const down = (e) => { e.preventDefault(); ensureAudio(); keys[key] = true; el.classList.add('active'); };
+      const up = (e) => { e.preventDefault(); keys[key] = false; el.classList.remove('active'); };
+      el.addEventListener('pointerdown', down);
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, up));
+    };
+    bindHold('btnLeft', 'left');
+    bindHold('btnRight', 'right');
+    bindHold('btnGas', 'gas');
+    bindHold('btnBrake', 'brake');
 
-          echo "=== BEFORE CLEANUP ==="
-          df -h /
-          df -h "$ROM_DIR" 2>/dev/null || true
+    addEventListener('keydown', (e) => {
+      ensureAudio();
+      if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+      if (e.key === 'ArrowUp' || e.key === 'w') keys.gas = true;
+      if (e.key === 'ArrowDown' || e.key === 's') keys.brake = true;
+    });
+    addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+      if (e.key === 'ArrowUp' || e.key === 'w') keys.gas = false;
+      if (e.key === 'ArrowDown' || e.key === 's') keys.brake = false;
+    });
 
-          sudo apt-get update
-          sudo apt-get install -y \
-            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
-            git git-lfs gnupg gperf imagemagick lib32ncurses-dev lib32z1-dev \
-            libelf-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev \
-            libxml2 libxml2-utils lzop pngcheck rsync schedtool squashfs-tools \
-            unzip xsltproc zip zlib1g-dev repo
+    const gatesEl = document.getElementById('gates');
+    const timerEl = document.getElementById('timer');
+    const banner = document.getElementById('banner');
+    const bannerTitle = document.getElementById('bannerTitle');
+    const bannerSub = document.getElementById('bannerSub');
 
-          sudo apt-get clean
-          sudo rm -rf /var/lib/apt/lists/* /tmp/*
+    let speed = 0, yaw = 0, timeLeft = 45, collected = 0, ended = false;
+    function resetRun() {
+      car.position.set(0, 0, 0);
+      yaw = 0; speed = 0; timeLeft = 45; collected = 0; ended = false;
+      gates.forEach(g => { g.hit = false; g.mesh.material.color.setHex(0x4df5ff); g.mesh.visible = true; });
+      banner.style.display = 'none';
+    }
+    document.getElementById('retryBtn').addEventListener('click', resetRun);
 
-          git lfs install
-          mkdir -p "$ROM_DIR/.repo/local_manifests" "$ROM_DIR/dist"
+    let last = performance.now();
+    function loop(nowMs) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((nowMs - last) / 1000, 0.05);
+      last = nowMs;
 
-          export USE_CCACHE=1
-          export CCACHE_DIR="$ROM_DIR/.ccache"
-          if command -v ccache >/dev/null 2>&1; then
-            if [ "$CCACHE_MAX" = "0" ]; then
-              ccache -C || true
-            else
-              ccache -M "$CCACHE_MAX" || true
-            fi
-          fi
+      if (!ended) {
+        timeLeft = Math.max(0, timeLeft - dt);
+        const accel = (keys.gas ? 36 : 0) - (keys.brake ? 28 : 0);
+        speed = THREE.MathUtils.clamp((speed + accel * dt) * (1 - 1.15 * dt), -14, 34);
+        const steer = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+        if (Math.abs(speed) > 0.4) yaw += steer * 2.15 * dt * Math.sign(speed);
 
-          cd "$ROM_DIR"
-          if [ ! -d ".repo" ]; then
-            repo init -u "$MANIFEST_URL" -b "$BRANCH" --git-lfs
-          fi
+        car.rotation.y = yaw;
+        car.position.x += Math.sin(yaw) * speed * dt;
+        car.position.z += Math.cos(yaw) * speed * dt;
+        car.position.x = THREE.MathUtils.clamp(car.position.x, -110, 110);
+        car.position.z = THREE.MathUtils.clamp(car.position.z, -110, 110);
 
-          if [ -f "$REPO_LOCAL_MANIFEST" ]; then
-            cp "$REPO_LOCAL_MANIFEST" "$ROM_DIR/.repo/local_manifests/a52sxq.xml"
-          else
-            curl -fsSL "$LOCAL_MANIFEST_SRC" -o "$ROM_DIR/.repo/local_manifests/a52sxq.xml"
-          fi
+        for (const g of gates) {
+          if (!g.hit && g.mesh.position.distanceToSquared(car.position) < 24) {
+            g.hit = true;
+            g.mesh.visible = false;
+            collected++;
+            beep(520 + collected * 70, 0.13);
+          }
+        }
 
-          repo sync -c --no-tags --force-sync -j"$JOBS"
-          find "$ROM_DIR/.repo" -name "*.tmp" -o -name "*.lock" -delete 2>/dev/null || true
+        if (osc && audioCtx) osc.frequency.setTargetAtTime(58 + Math.abs(speed) * 4.5, audioCtx.currentTime, 0.05);
 
-          DEV_DIR="$ROM_DIR/device/samsung/$DEVICE"
-          if [ -f "$DEV_DIR/lineage_${DEVICE}.mk" ] && [ ! -f "$DEV_DIR/aospa_${DEVICE}.mk" ]; then
-            cp "$DEV_DIR/lineage_${DEVICE}.mk" "$DEV_DIR/aospa_${DEVICE}.mk"
-          fi
-          if [ -f "$DEV_DIR/AndroidProducts.mk" ]; then
-            sed -i "s/lineage_${DEVICE}/aospa_${DEVICE}/g" "$DEV_DIR/AndroidProducts.mk"
-          fi
+        gatesEl.textContent = `${collected} / ${TOTAL_GATES}`;
+        timerEl.textContent = `${timeLeft.toFixed(1)}s`;
 
-          set +u
-          source build/envsetup.sh
-          lunch "$LUNCH_TARGET"
-          set -u
+        if (collected === TOTAL_GATES || timeLeft <= 0) {
+          ended = true;
+          const won = collected === TOTAL_GATES;
+          if (won && saved.lastWin !== dayKey) {
+            const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+            saved.streak = saved.lastWin === yesterday ? saved.streak + 1 : 1;
+            saved.lastWin = dayKey;
+            localStorage.setItem(storeKey, JSON.stringify(saved));
+            streakEl.textContent = `${saved.streak}d`;
+          }
+          bannerTitle.textContent = won ? 'DAILY RUN CLEARED' : 'TIME UP';
+          bannerSub.textContent = `Seed ${dayKey} · ${collected}/${TOTAL_GATES} checkpoints · ${timeLeft.toFixed(1)}s left`;
+          banner.style.display = 'block';
+          beep(won ? 880 : 210, 0.25);
+        }
+      }
 
-          m bootimage dtboimage vbmeta 2>&1 | tee "$ROM_DIR/stage_a_build.log"
+      const camOffset = new THREE.Vector3(-Math.sin(yaw) * 11, 6.2, -Math.cos(yaw) * 11);
+      camera.position.lerp(car.position.clone().add(camOffset), 0.12);
+      camera.lookAt(car.position.x, car.position.y + 1.4, car.position.z);
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(loop);
 
-          if [ -x ./rom-build.sh ]; then
-            ./rom-build.sh "$DEVICE" 2>&1 | tee "$ROM_DIR/stage_b_build.log"
-          else
-            mka bacon 2>&1 | tee "$ROM_DIR/stage_b_build.log"
-          fi
-
-          rm -rf "$ROM_DIR/out/target/product/$DEVICE/obj/PACKAGING" \
-                 "$ROM_DIR/out/target/product/$DEVICE/obj/KERNEL_OBJ" \
-                 "$ROM_DIR/out/soong/.intermediates" 2>/dev/null || true
-
-          shopt -s nullglob
-          zips=("$ROM_DIR/out/target/product/$DEVICE/"*.zip)
-          if [ "${#zips[@]}" -gt 0 ]; then
-            : > "$ROM_DIR/dist/SHA256SUMS.txt"
-            for f in "${zips[@]}"; do
-              base="$(basename "$f")"
-              split -b "$CHUNK" "$f" "$ROM_DIR/dist/${base}.part-"
-              sha256sum "$f" >> "$ROM_DIR/dist/SHA256SUMS.txt"
-            done
-          fi
-
-          echo "=== AFTER BUILD & CLEANUP ==="
-          df -h "$ROM_DIR" 2>/dev/null || df -h /
-          ls -lh "$ROM_DIR/dist"
-
-      - name: Publish split chunks to GitHub Release
-        if: success()
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: penguinos-a52sxq-${{ github.run_number }}
-          name: PenguinOS a52sxq Build #${{ github.run_number }}
-          generate_release_notes: true
-          files: |
-            ${{ inputs.rom_dir }}/dist/*.part-*
-            ${{ inputs.rom_dir }}/dist/SHA256SUMS.txt
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
