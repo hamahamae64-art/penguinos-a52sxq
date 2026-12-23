@@ -25,7 +25,7 @@ jobs:
       - name: Free disk space on runner
         run: |
           df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /swapfile
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get purge -y snapd firefox google-chrome-stable azure-cli php* || true
           sudo apt-get autoremove -y && sudo apt-get clean
           docker system prune -af --volumes 2>/dev/null || true
