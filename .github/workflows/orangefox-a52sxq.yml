@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "Release tag name"
         required: true
-        default: "v12.0-a52sxq"
+        default: "v12.0-a52sxq-fix1"
       fox_branch:
         description: "OrangeFox sync branch"
         required: true
@@ -94,24 +94,48 @@ jobs:
           export FOX_BUILD_DEVICE="a52sxq"
           export FOX_TARGET_DEVICES="a52sxq"
           export OF_MAINTAINER="hamahamae64-art"
-          export FOX_MAINTAINER_PATCH_VERSION="1"
+          export FOX_MAINTAINER_PATCH_VERSION="2"
           export FOX_BUILD_TYPE="Unofficial"
+          export OF_SCREEN_H=2400
+          export OF_STATUS_H=100
+          export OF_STATUS_INDENT_LEFT=48
+          export OF_STATUS_INDENT_RIGHT=48
+          export OF_HIDE_NOTCH=1
+          export OF_CLOCK_POS=1
+          export OF_ALLOW_DISABLE_NAVBAR=0
+          export OF_USE_GREEN_LED=0
           export OF_DISABLE_MIUI_SPECIFIC_FEATURES=1
+          export OF_NO_TREBLE_COMPATIBILITY_CHECK=1
+          export OF_DONT_PATCH_ENCRYPTED_DEVICE=1
+          export OF_SKIP_DECRYPTED_ADOPTED_STORAGE=1
+          export OF_NO_RELOAD_AFTER_DECRYPTION=1
+          export OF_SKIP_FBE_DECRYPTION_SDKVERSION=34
+          export OF_USE_SYSTEM_FINGERPRINT=1
+          export OF_IGNORE_LOGICAL_MOUNT_ERRORS=1
+          export OF_SAMSUNG_DEVICE=1
+          export OF_FLASHLIGHT_ENABLE=0
+          export FOX_DELETE_AROMAFM=1
           export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER=1
           export FOX_USE_BASH_SHELL=1
           export FOX_USE_NANO_EDITOR=1
           export FOX_USE_TAR_BINARY=1
           export FOX_USE_SED_BINARY=1
           export FOX_USE_XZ_UTILS=1
+          export FOX_USE_ZSTD_BINARY=1
+          export FOX_ENABLE_APP_MANAGER=1
           export OF_QUICK_BACKUP_LIST="/boot;/data;/system_image;/vendor_image;"
           EOF
 
       - name: Build recovery image and zip package
         run: |
           cd ~/fox_12.1
+          set +e
           source build/envsetup.sh
+          ENV_STATUS=$?
+          echo "envsetup status: $ENV_STATUS"
+          set -e
           source fox_env.sh
-          lunch twrp_a52sxq-eng
+          lunch twrp_a52sxq-eng || lunch omni_a52sxq-eng || lunch a52sxq-eng
           mka -j2 recoveryimage
           mka -j2 foxpackage || true
 
@@ -122,8 +146,11 @@ jobs:
           if [ -f recovery.img ]; then
             cp -v recovery.img ~/out_artifacts/OrangeFox-R12.0-Unofficial-a52sxq.img
             tar -H ustar -cvf ~/out_artifacts/OrangeFox-R12.0-Unofficial-a52sxq.tar recovery.img
+          else
+            echo "ERROR: recovery.img not found!"
+            exit 1
           fi
-          cp -v OrangeFox*.zip ~/out_artifacts/ || true
+          cp -v OrangeFox*.zip ~/out_artifacts/ || echo "Warning: OrangeFox zip not found"
           ls -lh ~/out_artifacts
 
       - name: Upload workflow artifact
