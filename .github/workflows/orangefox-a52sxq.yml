@@ -50,4 +50,40 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git-core gnupg flex bison build-essential zip curl zlib1g-dev \
-            libc6-dev-i386 libncurses
+            libc6-dev-i386 libncurses-dev libx11-dev lib32z1-dev \
+            libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python-is-python3 bc cpio lz4
+          sudo apt-get install -y libncurses6 || true
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libncurses.so.6 /usr/lib/x86_64-linux-gnu/libncurses.so.5
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libncurses.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+          sudo curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name "hamahamae64-art"
+          git config --global user.email "hamahamae64-art@users.noreply.github.com"
+
+      - name: Initialize OrangeFox manifest and sync
+        run: |
+          mkdir -p ~/fox_12.1 && cd ~/fox_12.1
+          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_12.1 --depth=1
+          repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+          rm -rf .repo/projects .repo/project-objects
+          df -h
+
+      - name: Clone TeamWin a52sxq device tree and sanitize
+        run: |
+          mkdir -p ~/fox_12.1/device/samsung
+          rm -rf ~/fox_12.1/device/samsung/a52sxq
+          git clone --depth=1 https://github.com/TeamWin/android_device_samsung_a52sxq.git ~/fox_12.1/device/samsung/a52sxq
+          grep -rl 'FOX_VERSION' ~/fox_12.1/device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d' || true
+
+      - name: Build recovery image
+        run: |
+          cd ~/fox_12.1
+          source build/envsetup.sh
+          lunch twrp_a52sxq-eng
+          mka -j2 recoveryimage
+
+      - name: Upload recovery artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-a52sxq
+          path: ~/fox_12.1/out/target/product/a52sxq/recovery.img
