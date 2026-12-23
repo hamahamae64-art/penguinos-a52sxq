@@ -46,22 +46,17 @@ jobs:
       - name: Initialize OrangeFox manifest and sync
         run: |
           mkdir -p ~/fox_12.1 && cd ~/fox_12.1
-          echo "Available branches in OrangeFox/Manifest.git:"
-          git ls-remote --heads https://gitlab.com/OrangeFox/Manifest.git
-          if git ls-remote --exit-code --heads https://gitlab.com/OrangeFox/Manifest.git fox_12.1 >/dev/null 2>&1; then
-            BRANCH="fox_12.1"
-          elif git ls-remote --exit-code --heads https://gitlab.com/OrangeFox/Manifest.git 12.1 >/dev/null 2>&1; then
-            BRANCH="12.1"
-          else
-            BRANCH=$(git ls-remote --heads https://gitlab.com/OrangeFox/Manifest.git | awk -F'refs/heads/' '/12\.1/{print $2; exit}')
-          fi
-          echo "Using manifest branch: $BRANCH"
-          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b "$BRANCH" --depth=1
+          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0 --depth=1
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
 
       - name: Clone and sanitize device tree
         run: |
-          git clone --depth=1 https://github.com/YOUR_ORG/android_device_samsung_a52sxq.git ~/fox_12.1/device/samsung/a52sxq
+          mkdir -p ~/fox_12.1/device/samsung
+          if [ -d device/samsung/a52sxq ]; then
+            cp -r device/samsung/a52sxq ~/fox_12.1/device/samsung/a52sxq
+          else
+            git clone --depth=1 https://github.com/hamahamae64-art/penguinos-a52sxq.git ~/fox_12.1/device/samsung/a52sxq
+          fi
           grep -rl 'FOX_VERSION' ~/fox_12.1/device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d' || true
 
       - name: Build recovery image
