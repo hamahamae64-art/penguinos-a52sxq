@@ -58,12 +58,16 @@ jobs:
             git clone --depth=1 https://github.com/hamahamae64-art/penguinos-a52sxq.git ~/fox_12.1/device/samsung/a52sxq
           fi
           grep -rl 'FOX_VERSION' ~/fox_12.1/device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d' || true
+          echo "=== Files in device/samsung/a52sxq ==="
+          ls -la ~/fox_12.1/device/samsung/a52sxq
+          echo "=== AndroidProducts.mk ==="
+          cat ~/fox_12.1/device/samsung/a52sxq/AndroidProducts.mk 2>/dev/null || echo "AndroidProducts.mk not found!"
 
       - name: Build recovery image
         run: |
           cd ~/fox_12.1
           source build/envsetup.sh
-          lunch twrp_a52sxq-eng
+          lunch twrp_a52sxq-bp2a-eng || lunch twrp_a52sxq-ap2a-eng || lunch twrp_a52sxq-eng
           mka recoveryimage
 
       - name: Upload recovery artifact
