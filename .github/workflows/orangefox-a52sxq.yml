@@ -46,7 +46,17 @@ jobs:
       - name: Initialize OrangeFox manifest and sync
         run: |
           mkdir -p ~/fox_12.1 && cd ~/fox_12.1
-          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_12.1 --depth=1
+          echo "Available branches in OrangeFox/Manifest.git:"
+          git ls-remote --heads https://gitlab.com/OrangeFox/Manifest.git
+          if git ls-remote --exit-code --heads https://gitlab.com/OrangeFox/Manifest.git fox_12.1 >/dev/null 2>&1; then
+            BRANCH="fox_12.1"
+          elif git ls-remote --exit-code --heads https://gitlab.com/OrangeFox/Manifest.git 12.1 >/dev/null 2>&1; then
+            BRANCH="12.1"
+          else
+            BRANCH=$(git ls-remote --heads https://gitlab.com/OrangeFox/Manifest.git | awk -F'refs/heads/' '/12\.1/{print $2; exit}')
+          fi
+          echo "Using manifest branch: $BRANCH"
+          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b "$BRANCH" --depth=1
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
 
       - name: Clone and sanitize device tree
