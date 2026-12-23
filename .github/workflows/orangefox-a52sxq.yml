@@ -35,33 +35,20 @@ jobs:
           git config --global user.name "hamahamae64-art"
           git config --global user.email "hamahamae64-art@users.noreply.github.com"
 
-      - name: Remove obsolete FOX_VERSION from workspace and env
-        run: |
-          unset FOX_VERSION
-          if [ -d device/samsung/a52sxq ]; then
-            grep -rl 'FOX_VERSION' device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d'
-          fi
-          grep -rn 'FOX_VERSION' device/samsung/a52sxq/ 2>/dev/null || echo "FOX_VERSION cleared"
-
       - name: Initialize OrangeFox manifest and sync
         run: |
           mkdir -p ~/fox_12.1 && cd ~/fox_12.1
           repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0 --depth=1
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
 
-      - name: Clone and sanitize device tree
+      - name: Clone TeamWin a52sxq device tree and sanitize
         run: |
           mkdir -p ~/fox_12.1/device/samsung
-          if [ -d device/samsung/a52sxq ]; then
-            cp -r device/samsung/a52sxq ~/fox_12.1/device/samsung/a52sxq
-          else
-            git clone --depth=1 https://github.com/hamahamae64-art/penguinos-a52sxq.git ~/fox_12.1/device/samsung/a52sxq
-          fi
+          rm -rf ~/fox_12.1/device/samsung/a52sxq
+          git clone --depth=1 https://github.com/TeamWin/android_device_samsung_a52sxq.git ~/fox_12.1/device/samsung/a52sxq
           grep -rl 'FOX_VERSION' ~/fox_12.1/device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d' || true
-          echo "=== Files in device/samsung/a52sxq ==="
-          ls -la ~/fox_12.1/device/samsung/a52sxq
           echo "=== AndroidProducts.mk ==="
-          cat ~/fox_12.1/device/samsung/a52sxq/AndroidProducts.mk 2>/dev/null || echo "AndroidProducts.mk not found!"
+          cat ~/fox_12.1/device/samsung/a52sxq/AndroidProducts.mk
 
       - name: Build recovery image
         run: |
