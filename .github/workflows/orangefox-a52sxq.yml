@@ -1,92 +1,55 @@
-name: Build Working OrangeFox (a52sxq)
+name: Build OrangeFox Recovery (a52sxq)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Build OrangeFox for Galaxy A52s 5G (a52sxq)
     runs-on: ubuntu-latest
+
     env:
-      ALLOW_MISSING_DEPENDENCIES: "true"
-      OF_MAINTAINER: "a52s_builder"
-      FOX_BUILD_DEVICE: "a52sxq"
+      FOX_BUILD_DEVICE: a52sxq
       FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER: "1"
+      FOX_MAINTAINER_PATCH_VERSION: "1"
+      ALLOW_MISSING_DEPENDENCIES: "true"
 
     steps:
-      - name: Free up disk space on GitHub runner
-        uses: rokibhasansagar/slimhub_actions@main
-        with:
-          retain: "android-sdk"
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Remove obsolete FOX_VERSION from workspace and env
         run: |
-          sudo apt-get update
-          sudo apt-get install -y git-core gnupg flex bison build-essential zip curl \
-            zlib1g-dev libc6-dev-i386 libncurses5-dev x11proto-core-dev libx11-dev \
-            libreadline6-dev libgl1-mesa-dev tofrodos python3-markdown libxml2-utils \
-            xsltproc repo rsync cpio tar
+          unset FOX_VERSION
+          if [ -d device/samsung/a52sxq ]; then
+            grep -rl 'FOX_VERSION' device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d'
+          fi
+          grep -rn 'FOX_VERSION' device/samsung/a52sxq/ 2>/dev/null || echo "FOX_VERSION cleared"
 
-      - name: Sync OrangeFox 12.1 sources
+      - name: Initialize OrangeFox manifest and sync
         run: |
-          mkdir -p ~/fox_sync ~/fox_12.1
-          git clone --depth=1 https://gitlab.com/OrangeFox/sync.git ~/fox_sync/sync
-          cd ~/fox_sync/sync
-          ./orangefox_sync.sh --branch 12.1 --path ~/fox_12.1
+          mkdir -p ~/fox_12.1 && cd ~/fox_12.1
+          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_12.1 --depth=1
+          repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
 
-      - name: Clone working a52sxq OrangeFox device tree
+      - name: Clone and sanitize device tree
         run: |
-          rm -rf ~/fox_12.1/device/samsung/a52sxq
-          git clone --depth=1 https://github.com/RisenID/android_device_samsung_a52sxq.git \
-            ~/fox_12.1/device/samsung/a52sxq
-
-      - name: Patch device tree to prevent boot-logo freeze
-        run: |
-          cat << 'EOF' >> ~/fox_12.1/device/samsung/a52sxq/vendorsetup.sh
-
-          export OF_SCREEN_H=2400
-          export OF_STATUS_H=100
-          export OF_STATUS_INDENT_LEFT=48
-          export OF_STATUS_INDENT_RIGHT=48
-          export OF_HIDE_NOTCH=1
-          export OF_USE_MAGISKBOOT=1
-          export OF_USE_MAGISKBOOT_FOR_ALL_PATCHES=1
-          export OF_DONT_PATCH_ENCRYPTED_DEVICE=1
-          export OF_NO_RELOAD_AFTER_DECRYPTION=1
-          EOF
+          git clone --depth=1 https://github.com/YOUR_ORG/android_device_samsung_a52sxq.git ~/fox_12.1/device/samsung/a52sxq
+          grep -rl 'FOX_VERSION' ~/fox_12.1/device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d' || true
 
       - name: Build recovery image
-        shell: bash
         run: |
           cd ~/fox_12.1
-          set +e
           source build/envsetup.sh
-          lunch twrp_a52sxq-eng || lunch omni_a52sxq-eng || lunch fox_a52sxq-eng
-          set -e
-          mka adbd recoveryimage -j$(nproc)
+          lunch twrp_a52sxq-eng
+          mka recoveryimage
 
-      - name: Pack recovery.img into Odin .tar.md5
-        run: |
-          OUT_DIR=~/fox_12.1/out/target/product/a52sxq
-          RELEASE_DIR=~/ofox_release
-          mkdir -p "$RELEASE_DIR"
-
-          if [ ! -f "$OUT_DIR/recovery.img" ]; then
-            echo "ERROR: recovery.img not found in $OUT_DIR"
-            exit 1
-          fi
-
-          cd "$OUT_DIR"
-          tar -H ustar -c recovery.img > "$RELEASE_DIR/OrangeFox-a52sxq-recovery.tar"
-          cp OrangeFox*.zip "$RELEASE_DIR/" 2>/dev/null || true
-
-          cd "$RELEASE_DIR"
-          md5sum -t OrangeFox-a52sxq-recovery.tar >> OrangeFox-a52sxq-recovery.tar
-          mv OrangeFox-a52sxq-recovery.tar OrangeFox-a52sxq-recovery.tar.md5
-          ls -lh "$RELEASE_DIR"
-
-      - name: Upload Odin .tar.md5 and OrangeFox .zip
+      - name: Upload recovery artifact
         uses: actions/upload-artifact@v4
         with:
-          name: orangefox-a52sxq-odin
-          path: ~/ofox_release/*
+          name: OrangeFox-a52sxq
+          path: ~/fox_12.1/out/target/product/a52sxq/recovery.img
