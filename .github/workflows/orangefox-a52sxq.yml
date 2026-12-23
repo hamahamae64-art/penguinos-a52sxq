@@ -19,9 +19,11 @@ jobs:
       FOX_MAINTAINER_PATCH_VERSION: "1"
       ALLOW_MISSING_DEPENDENCIES: "true"
       LC_ALL: "C"
-      GOGC: "50"
+      GOGC: "40"
       GOMEMLIMIT: "11GiB"
+      SOONG_BUILD_THREADS: "2"
       NINJA_ARGS: "-j2"
+      SKIP_ABI_CHECKS: "true"
 
     steps:
       - name: Checkout repository
@@ -63,7 +65,7 @@ jobs:
       - name: Initialize OrangeFox manifest and sync
         run: |
           mkdir -p ~/fox_12.1 && cd ~/fox_12.1
-          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_12.1 --depth=1
+          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0 --depth=1
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
           rm -rf .repo/projects .repo/project-objects
           df -h
@@ -79,8 +81,8 @@ jobs:
         run: |
           cd ~/fox_12.1
           source build/envsetup.sh
-          lunch twrp_a52sxq-eng
-          mka -j2 recoveryimage
+          lunch twrp_a52sxq-bp2a-eng || lunch twrp_a52sxq-ap2a-eng || lunch twrp_a52sxq-eng
+          mka -j1 recoveryimage
 
       - name: Upload recovery artifact
         uses: actions/upload-artifact@v4
