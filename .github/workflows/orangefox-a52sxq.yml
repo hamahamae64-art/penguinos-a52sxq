@@ -42,7 +42,6 @@ jobs:
 
       - name: Patch device tree to prevent boot-logo freeze
         run: |
-          # Ensure A52s display/status dimensions match and disable crypto first if needed
           cat << 'EOF' >> ~/fox_12.1/device/samsung/a52sxq/vendorsetup.sh
 
           export OF_SCREEN_H=2400
@@ -57,10 +56,13 @@ jobs:
           EOF
 
       - name: Build recovery image
+        shell: bash
         run: |
           cd ~/fox_12.1
+          set +e
           source build/envsetup.sh
-          lunch twrp_a52sxq-eng
+          lunch twrp_a52sxq-eng || lunch omni_a52sxq-eng || lunch fox_a52sxq-eng
+          set -e
           mka adbd recoveryimage -j$(nproc)
 
       - name: Pack recovery.img into Odin .tar.md5
