@@ -22,6 +22,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Add swap space
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
       - name: Install build dependencies and repo tool
         run: |
           sudo apt-get update
@@ -47,15 +55,13 @@ jobs:
           rm -rf ~/fox_12.1/device/samsung/a52sxq
           git clone --depth=1 https://github.com/TeamWin/android_device_samsung_a52sxq.git ~/fox_12.1/device/samsung/a52sxq
           grep -rl 'FOX_VERSION' ~/fox_12.1/device/samsung/a52sxq/ | xargs -r sed -i '/FOX_VERSION/d' || true
-          echo "=== AndroidProducts.mk ==="
-          cat ~/fox_12.1/device/samsung/a52sxq/AndroidProducts.mk
 
       - name: Build recovery image
         run: |
           cd ~/fox_12.1
           source build/envsetup.sh
           lunch twrp_a52sxq-bp2a-eng || lunch twrp_a52sxq-ap2a-eng || lunch twrp_a52sxq-eng
-          mka recoveryimage
+          mka -j4 recoveryimage
 
       - name: Upload recovery artifact
         uses: actions/upload-artifact@v4
