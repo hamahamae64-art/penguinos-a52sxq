@@ -19,6 +19,12 @@ jobs:
       FOX_MAINTAINER_PATCH_VERSION: "1"
       ALLOW_MISSING_DEPENDENCIES: "true"
       LC_ALL: "C"
+      GOGC: "50"
+      GOMEMLIMIT: "10GiB"
+      SOONG_BUILD_THREADS: "2"
+      NINJA_ARGS: "-j2"
+      SKIP_ABI_CHECKS: "true"
+      WITHOUT_CHECK_API: "true"
 
     steps:
       - name: Checkout repository
@@ -78,8 +84,7 @@ jobs:
           free -h
           source build/envsetup.sh
           lunch twrp_a52sxq-bp2a-eng || lunch twrp_a52sxq-ap2a-eng || lunch twrp_a52sxq-eng
-          export NINJA_ARGS="-j2"
-          mka -j2 recoveryimage || (dmesg | tail -n 30; exit 1)
+          mka -j2 recoveryimage || (dmesg | tail -n 40; exit 1)
 
       - name: Upload recovery artifact
         uses: actions/upload-artifact@v4
