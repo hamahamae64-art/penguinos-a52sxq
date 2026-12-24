@@ -124,18 +124,22 @@ jobs:
           MISC_DEV=$(grep -E "[[:space:]]/misc[[:space:]]" device/samsung/a52sxq/recovery.fstab 2>/dev/null | awk '{print $1}' | head -n 1)
           RC_FILE="device/samsung/a52sxq/recovery/root/init.recovery.qcom.rc"
           if [ -n "$MISC_DEV" ] && [ -f "$RC_FILE" ] && ! grep -q "service clear_misc_bcb" "$RC_FILE"; then
-            cat << EOF >> "$RC_FILE"
-
-service clear_misc_bcb /system/bin/dd if=/dev/zero of=${MISC_DEV} bs=512 count=1 conv=notrunc
-    user root
-    group root
-    disabled
-    oneshot
-    seclabel u:r:recovery:s0
-
-on property:ro.bootmode=recovery
-    start clear_misc_bcb
-EOF
+            python3 -c '
+          import sys
+          rc_path, dev = sys.argv[1], sys.argv[2]
+          block = (
+              f"\nservice clear_misc_bcb /system/bin/dd if=/dev/zero of={dev} bs=512 count=1 conv=notrunc\n"
+              "    user root\n"
+              "    group root\n"
+              "    disabled\n"
+              "    oneshot\n"
+              "    seclabel u:r:recovery:s0\n\n"
+              "on property:ro.bootmode=recovery\n"
+              "    start clear_misc_bcb\n"
+          )
+          with open(rc_path, "a", encoding="utf-8") as f:
+              f.write(block)
+          ' "$RC_FILE" "$MISC_DEV"
           fi
 
       - name: Optional stock AP extraction
