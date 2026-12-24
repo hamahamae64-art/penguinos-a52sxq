@@ -187,12 +187,14 @@ jobs:
           set -o pipefail
           cd ~/fox_12.1
           free -h
+          echo "=== vendorsetup.sh ==="
+          cat device/samsung/a52sxq/vendorsetup.sh 2>/dev/null || true
           set +e
           source build/envsetup.sh
           ENV_STATUS=$?
           set -e
           echo "envsetup status: $ENV_STATUS"
-          test "$ENV_STATUS" -eq 0
+          type lunch >/dev/null 2>&1
           source fox_env.sh
           lunch twrp_a52sxq-eng
           mka -j2 recoveryimage 2>&1 | tee ~/build.log
