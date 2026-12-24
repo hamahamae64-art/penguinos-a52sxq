@@ -1,4 +1,4 @@
- name: Build & Patch OrangeFox R12.0 (a52sxq)
+name: Build & Patch OrangeFox R12.0 (a52sxq)
 
 on:
   workflow_dispatch:
