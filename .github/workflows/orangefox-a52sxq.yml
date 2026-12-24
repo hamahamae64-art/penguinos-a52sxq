@@ -122,27 +122,6 @@ jobs:
               device/samsung/a52sxq/recovery/root/system/bin/postrecoveryboot.sh 2>/dev/null || true
           } | tee -a ~/a52sxq_audit/audit_report.txt
 
-          MISC_DEV=$(grep -E "[[:space:]]/misc[[:space:]]" device/samsung/a52sxq/recovery.fstab 2>/dev/null | awk '{print $1}' | head -n 1)
-          RC_FILE="device/samsung/a52sxq/recovery/root/init.recovery.qcom.rc"
-          if [ -n "$MISC_DEV" ] && [ -f "$RC_FILE" ] && ! grep -q "service clear_misc_bcb" "$RC_FILE"; then
-            python3 -c '
-          import sys
-          rc_path, dev = sys.argv[1], sys.argv[2]
-          block = (
-              f"\nservice clear_misc_bcb /system/bin/dd if=/dev/zero of={dev} bs=512 count=1 conv=notrunc\n"
-              "    user root\n"
-              "    group root\n"
-              "    disabled\n"
-              "    oneshot\n"
-              "    seclabel u:r:recovery:s0\n\n"
-              "on property:ro.bootmode=recovery\n"
-              "    start clear_misc_bcb\n"
-          )
-          with open(rc_path, "a", encoding="utf-8") as f:
-              f.write(block)
-          ' "$RC_FILE" "$MISC_DEV"
-          fi
-
       - name: Optional stock AP extraction
         env:
           STOCK_AP_URL: ${{ github.event.inputs.stock_ap_url }}
@@ -205,16 +184,18 @@ jobs:
           export OF_QUICK_BACKUP_LIST="/boot;/data;/system_image;/vendor_image;"
           EOF
 
+          set -o pipefail
           cd ~/fox_12.1
           free -h
           set +e
           source build/envsetup.sh
           ENV_STATUS=$?
-          echo "envsetup status: $ENV_STATUS"
           set -e
+          echo "envsetup status: $ENV_STATUS"
+          test "$ENV_STATUS" -eq 0
           source fox_env.sh
-          lunch twrp_a52sxq-eng || lunch omni_a52sxq-eng || lunch a52sxq-eng
-          mka -j2 recoveryimage
+          lunch twrp_a52sxq-eng
+          mka -j2 recoveryimage 2>&1 | tee ~/build.log
           ccache -s || true
           free -h
 
@@ -223,10 +204,18 @@ jobs:
           mkdir -p ~/out_artifacts
           cp -f ~/a52sxq_audit/audit_report.txt ~/out_artifacts/ 2>/dev/null || true
 
-          python3 - << 'EOF'
+          AVBTOOL=$(find ~/fox_12.1 -name "avbtool" -o -name "avbtool.py" 2>/dev/null | head -n 1 || true)
+          if [ -n "$AVBTOOL" ]; then
+            python3 "$AVBTOOL" make_vbmeta_image \
+              --flag 2 \
+              --padding_size 4096 \
+              --output /home/runner/empty_vbmeta.img
+          else
+            python3 - << 'EOF'
           with open("/home/runner/empty_vbmeta.img", "wb") as f:
               f.write(b"\x00" * 4096)
           EOF
+          fi
           tar -H ustar -cvf ~/out_artifacts/vbmeta_blank.tar -C /home/runner empty_vbmeta.img
 
           IMG_PATH=$(find ~/fox_12.1/out/target/product/a52sxq -maxdepth 1 -name "recovery.img" | head -n 1)
