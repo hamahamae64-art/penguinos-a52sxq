@@ -139,12 +139,20 @@ jobs:
 
       - name: Configure fox_env.sh and build recoveryimage
         run: |
+          if [ -f "$GITHUB_WORKSPACE/maintainer.png" ]; then
+            cp -fv "$GITHUB_WORKSPACE/maintainer.png" ~/fox_12.1/maintainer.png
+          else
+            echo "ERROR: maintainer.png not found in $GITHUB_WORKSPACE"
+            exit 1
+          fi
+
           cat << 'EOF' > ~/fox_12.1/fox_env.sh
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL="C"
           export FOX_BUILD_DEVICE="a52sxq"
           export FOX_TARGET_DEVICES="a52sxq"
           export OF_MAINTAINER="${{ github.repository_owner }}"
+          export OF_MAINTAINER_AVATAR="$HOME/fox_12.1/maintainer.png"
           export FOX_MAINTAINER_PATCH_VERSION="2"
           export FOX_BUILD_TYPE="Unofficial"
           export OF_SCREEN_H=2400
