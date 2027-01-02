@@ -1,255 +1,258 @@
-name: Build PenguinOS (a52sxq)
-
-on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: 'Runner label — needs ~400 GB disk and 64 GB RAM; use self-hosted or a large runner'
-        required: true
-        default: 'ubuntu-24.04'
-        type: string
-      variant:
-        description: 'Build variant'
-        required: true
-        default: 'userdebug'
-        type: choice
-        options:
-          - userdebug
-          - user
-      gms:
-        description: 'Include Google apps / GMS (off = vanilla)'
-        required: true
-        default: true
-        type: boolean
-      apply_perf_fix:
-        description: 'Cherry-pick AOSPA perf HIDL fix into vendor/aospa'
-        required: true
-        default: true
-        type: boolean
-      ccache:
-        description: 'Enable ccache (20 GB)'
-        required: true
-        default: true
-        type: boolean
-      skip_preflight:
-        description: 'Skip the disk/RAM check (not recommended)'
-        required: true
-        default: false
-        type: boolean
-      release_tag:
-        description: 'Base release tag (run number is appended)'
-        required: true
-        default: 'v17.1-a52sxq'
-        type: string
-      publish_release:
-        description: 'Publish to GitHub Releases'
-        required: true
-        default: true
-        type: boolean
-
-permissions:
-  contents: write
-
-concurrency:
-  group: penguinos-a52sxq-${{ github.ref }}
-  cancel-in-progress: false
+name: Build Game
+on: [push, workflow_dispatch]
 
 jobs:
-  build:
-    name: Build PenguinOS for Galaxy A52s 5G
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 600
-
-    env:
-      DEVICE: a52sxq
-
+  apk:
+    runs-on: ubuntu-22.04
     steps:
-      - name: Checkout builder repository
-        uses: actions/checkout@v4
-
-      - name: Set paths and release tag
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          echo "PENGUIN_DIR=$HOME/penguinos" >> "$GITHUB_ENV"
-          echo "ARTIFACT_DIR=$HOME/penguin_out" >> "$GITHUB_ENV"
-          echo "FINAL_TAG=${RELEASE_TAG}-r${RUN_NUMBER}" >> "$GITHUB_ENV"
-
-      - name: Extract embedded bring-up files
-        run: |
-          printf '%s' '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' | base64 -d | tar xzf - -C "$GITHUB_WORKSPACE"
-          chmod +x scripts/*.sh
-
-      - name: Free disk space and add swap
-        env:
-          RUNNER_LABEL: ${{ inputs.runner }}
-        run: |
-          if [ "$RUNNER_LABEL" = "self-hosted" ]; then
-            echo "Self-hosted runner: leaving your disk and swap settings untouched."
-            df -h
-            free -h
-            exit 0
-          fi
-          echo "=== Before cleanup ==="
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          sudo apt-get clean
-          if [ ! -f /swapfile ]; then
-            sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
-            sudo chmod 600 /swapfile
-            sudo mkswap /swapfile
-            sudo swapon /swapfile
-            sudo sysctl -w vm.swappiness=80
-          fi
-          df -h
-          free -h
-
-      - name: Install build dependencies
-        env:
-          RUNNER_LABEL: ${{ inputs.runner }}
-        run: |
-          if [ "$RUNNER_LABEL" = "self-hosted" ]; then
-            echo "Self-hosted runner: skipping apt install (install the AOSP/PenguinOS build packages yourself)."
-            python3 --version
-            git lfs version
-            repo --version
-            exit 0
-          fi
-          sudo apt-get update
-          sudo apt-get install -y \
-            bc bison build-essential ccache curl erofs-utils flex \
-            g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick \
-            kmod protobuf-compiler python3-protobuf lib32readline-dev \
-            lib32z1-dev libdw-dev libelf-dev libgnutls28-dev lz4 \
-            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
-            rsync schedtool squashfs-tools xsltproc xxd zip zlib1g-dev \
-            android-sdk-libsparse-utils python3 python3-pip
-          if ! command -v repo >/dev/null 2>&1; then
-            sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
-            sudo chmod a+x /usr/local/bin/repo
-          fi
-          python3 --version
-          repo --version
-
-      - name: Preflight resource check
-        env:
-          SKIP_PREFLIGHT: ${{ inputs.skip_preflight }}
-        run: bash scripts/preflight.sh
-
-      - name: Init PenguinOS celerity and install a52sxq local manifest
-        run: |
-          set -euo pipefail
-          git config --global user.name "github-actions"
-          git config --global user.email "github-actions@users.noreply.github.com"
-          mkdir -p "$PENGUIN_DIR"
-          cd "$PENGUIN_DIR"
-          repo init -u https://github.com/Project-PenguinOS/manifest -b celerity --git-lfs --depth=1
-          mkdir -p .repo/local_manifests
-          cp "$GITHUB_WORKSPACE/local_manifests/a52sxq.xml" .repo/local_manifests/a52sxq.xml
-          echo "Local manifest installed:"
-          cat .repo/local_manifests/a52sxq.xml
-
-      - name: Sync PenguinOS source and a52sxq trees
-        run: |
-          set -euo pipefail
-          cd "$PENGUIN_DIR"
-          SYNCED=0
-          for attempt in 1 2 3; do
-            echo "::group::repo sync attempt $attempt/3"
-            if repo sync -c -j4 --no-clone-bundle --no-tags; then
-              SYNCED=1
-              echo "::endgroup::"
-              break
-            fi
-            echo "::endgroup::"
-            echo "::warning::repo sync failed on attempt $attempt; retrying..."
-          done
-          [ "$SYNCED" -eq 1 ] || { echo "::error::repo sync failed 3 times"; exit 1; }
-          du -sh "$PENGUIN_DIR"
-
-      - name: Install a52sxq PenguinOS product overlay
-        env:
-          GMS: ${{ inputs.gms }}
-        run: |
-          set -euo pipefail
-          DEST="$PENGUIN_DIR/device/samsung/a52sxq-penguin"
-          mkdir -p "$DEST"
-          cp -v "$GITHUB_WORKSPACE/overlay/"* "$DEST/"
-          if [ "$GMS" = "false" ]; then
-            printf '\n# Vanilla build (no GMS)\nTARGET_DISABLES_GMS := true\n' >> "$DEST/aospa_a52sxq.mk"
-          fi
-          echo "Overlay installed at $DEST:"
-          ls -l "$DEST"
-
-      - name: Apply optional AOSPA perf HIDL fix
-        if: ${{ inputs.apply_perf_fix }}
-        run: |
-          cd "$PENGUIN_DIR/vendor/aospa"
-          if git fetch https://github.com/AOSPA/android_vendor_aospa 06349a2e34feb922c310a710bee50c66a8c2223a; then
-            git cherry-pick FETCH_HEAD || echo "::warning::Cherry-pick did not apply cleanly (may already be present)"
-          else
-            echo "::warning::Could not fetch AOSPA perf fix commit; continuing"
-          fi
-
-      - name: Configure ccache
-        env:
-          USE_CCACHE: ${{ inputs.ccache }}
-        run: |
-          if [ "$USE_CCACHE" = "true" ]; then
-            echo "USE_CCACHE=1" >> "$GITHUB_ENV"
-            echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
-            ccache -M 20G
-            ccache -z
-          fi
-
-      - name: Build PenguinOS OTA package
-        env:
-          VARIANT: ${{ inputs.variant }}
-        run: |
-          cd "$PENGUIN_DIR"
-          set -o pipefail
-          (
-            source build/envsetup.sh
-            lunch "aospa_a52sxq-${VARIANT}"
-            m otapackage -j"$(nproc --all)"
-          ) 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-
-      - name: Package outputs
-        env:
-          VARIANT: ${{ inputs.variant }}
-        run: bash scripts/package_penguin.sh "$PENGUIN_DIR/out/target/product/a52sxq" "$ARTIFACT_DIR" "$VARIANT"
-
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-java@v4
         with:
-          name: PenguinOS-a52sxq-${{ github.run_number }}
-          path: ${{ env.ARTIFACT_DIR }}/*
-          if-no-files-found: error
-          retention-days: 14
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
 
-      - name: Publish GitHub Release
-        if: ${{ success() && inputs.publish_release }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.FINAL_TAG }}
-          name: 'PenguinOS (Unofficial) for a52sxq — ${{ env.FINAL_TAG }}'
-          body_path: ${{ env.ARTIFACT_DIR }}/INSTALL.txt
-          prerelease: true
-          files: |
-            ${{ env.ARTIFACT_DIR }}/*.zip
-            ${{ env.ARTIFACT_DIR }}/*.img
-            ${{ env.ARTIFACT_DIR }}/SHA256SUMS.txt
-            ${{ env.ARTIFACT_DIR }}/build-info.txt
+      - name: Create game
+        run: |
+          mkdir -p game/build
+          cd game
+
+          git clone --depth 1 https://github.com/KenneyNL/Starter-Kit-Racing.git /tmp/kit && cp -r /tmp/kit/models . || echo "no car model"
+
+          cat > project.godot <<'EOF'
+          config_version=5
+          [application]
+          config/name="Wildland Drive"
+          run/main_scene="res://main.tscn"
+          config/features=PackedStringArray("4.3", "Mobile")
+          [display]
+          window/size/viewport_width=1280
+          window/size/viewport_height=720
+          window/stretch/mode="canvas_items"
+          window/stretch/aspect="expand"
+          window/handheld/orientation=4
+          [rendering]
+          renderer/rendering_method="mobile"
+          textures/vram_compression/import_etc2_astc=true
+          EOF
+
+          cat > export_presets.cfg <<'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          export_path="build/game.apk"
+          [preset.0.options]
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          package/unique_name="com.wildlanddrive.game"
+          package/name="Wildland Drive"
+          package/signed=true
+          EOF
+
+          cat > main.tscn <<'EOF'
+          [gd_scene load_steps=2 format=3]
+          [ext_resource type="Script" path="res://main.gd" id="1"]
+          [node name="Main" type="Node3D"]
+          script = ExtResource("1")
+          EOF
+
+          cat > main.gd <<'EOF'
+          extends Node3D
+
+          var car: CharacterBody3D
+          var cam: Camera3D
+          var label: Label
+          var speed = 0.0
+
+          func _ready():
+              make_world()
+              make_car()
+              make_buttons()
+
+          func mat(color):
+              var m = StandardMaterial3D.new()
+              m.albedo_color = color
+              return m
+
+          func part(parent, mesh, color, pos):
+              var n = MeshInstance3D.new()
+              n.mesh = mesh
+              n.material_override = mat(color)
+              n.position = pos
+              parent.add_child(n)
+              return n
+
+          func box(size):
+              var b = BoxMesh.new()
+              b.size = size
+              return b
+
+          func road_point(a):
+              var r = 120.0 + 30.0 * sin(a * 3.0)
+              return Vector3(cos(a) * r, 0, sin(a) * r)
+
+          func make_world():
+              var sun = DirectionalLight3D.new()
+              sun.rotation_degrees = Vector3(-35, 40, 0)
+              sun.light_color = Color(1, 0.85, 0.65)
+              sun.shadow_enabled = true
+              add_child(sun)
+              var sky = Sky.new()
+              sky.sky_material = ProceduralSkyMaterial.new()
+              var env = Environment.new()
+              env.background_mode = Environment.BG_SKY
+              env.sky = sky
+              env.tonemap_mode = Environment.TONE_MAPPER_ACES
+              env.fog_enabled = true
+              env.fog_density = 0.004
+              env.fog_light_color = Color(0.8, 0.75, 0.7)
+              var we = WorldEnvironment.new()
+              we.environment = env
+              add_child(we)
+
+              part(self, box(Vector3(600, 1, 600)), Color(0.25, 0.45, 0.15), Vector3(0, -0.5, 0))
+              var ground = StaticBody3D.new()
+              var cs = CollisionShape3D.new()
+              var shape = BoxShape3D.new()
+              shape.size = Vector3(600, 1, 600)
+              cs.shape = shape
+              cs.position.y = -0.5
+              ground.add_child(cs)
+              add_child(ground)
+
+              for i in 200:
+                  var a = road_point(TAU * i / 200)
+                  var b = road_point(TAU * (i + 1) / 200)
+                  var piece = part(self, box(Vector3(10, 0.1, a.distance_to(b) + 1.0)), Color(0.45, 0.32, 0.2), (a + b) / 2)
+                  piece.rotation.y = atan2(b.x - a.x, b.z - a.z)
+
+              var cone = CylinderMesh.new()
+              cone.top_radius = 0.0
+              cone.bottom_radius = 2.0
+              cone.height = 7.0
+              cone.material = mat(Color(0.07, 0.25, 0.12))
+              var mm = MultiMesh.new()
+              mm.transform_format = MultiMesh.TRANSFORM_3D
+              mm.mesh = cone
+              mm.instance_count = 1200
+              var count = 0
+              while count < 1200:
+                  var p = Vector3(randf_range(-280, 280), 3.5, randf_range(-280, 280))
+                  var road = road_point(atan2(p.z, p.x))
+                  if abs(Vector2(p.x, p.z).length() - Vector2(road.x, road.z).length()) > 12:
+                      mm.set_instance_transform(count, Transform3D(Basis(), p))
+                      count += 1
+              var trees = MultiMeshInstance3D.new()
+              trees.multimesh = mm
+              add_child(trees)
+
+          func make_car():
+              car = CharacterBody3D.new()
+              var cs = CollisionShape3D.new()
+              var shape = SphereShape3D.new()
+              shape.radius = 0.8
+              cs.shape = shape
+              cs.position.y = 0.8
+              car.add_child(cs)
+              var path = "res://models/vehicle-truck-yellow.glb"
+              if ResourceLoader.exists(path):
+                  var model = load(path).instantiate()
+                  model.scale = Vector3.ONE * 2.0
+                  car.add_child(model)
+              else:
+                  part(car, box(Vector3(2, 1, 4)), Color.ORANGE, Vector3(0, 0.8, 0))
+              car.position = road_point(0) + Vector3(0, 0.5, 0)
+              var ahead = road_point(0.05) - road_point(0)
+              car.rotation.y = atan2(ahead.x, ahead.z)
+              add_child(car)
+              cam = Camera3D.new()
+              add_child(cam)
+              cam.position = car.position - car.basis.z * 8 + Vector3(0, 4, 0)
+
+          func button(action, text, pos):
+              InputMap.add_action(action)
+              var b = TouchScreenButton.new()
+              var tex = PlaceholderTexture2D.new()
+              tex.size = Vector2(150, 150)
+              var shape = RectangleShape2D.new()
+              shape.size = tex.size
+              b.shape = shape
+              b.action = action
+              b.position = pos
+              var l = Label.new()
+              l.text = text
+              l.size = tex.size
+              l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+              l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+              l.add_theme_font_size_override("font_size", 40)
+              var bg = ColorRect.new()
+              bg.color = Color(0, 0, 0, 0.35)
+              bg.size = tex.size
+              bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+              b.add_child(bg)
+              b.add_child(l)
+              return b
+
+          func make_buttons():
+              var ui = CanvasLayer.new()
+              add_child(ui)
+              var s = get_viewport().get_visible_rect().size
+              ui.add_child(button("left", "<", Vector2(40, s.y - 190)))
+              ui.add_child(button("right", ">", Vector2(220, s.y - 190)))
+              ui.add_child(button("gas", "GAS", Vector2(s.x - 190, s.y - 190)))
+              ui.add_child(button("back", "BRAKE", Vector2(s.x - 370, s.y - 190)))
+              label = Label.new()
+              label.position = Vector2(40, 30)
+              label.add_theme_font_size_override("font_size", 40)
+              ui.add_child(label)
+
+          func _physics_process(delta):
+              var target = 0.0
+              if Input.is_action_pressed("gas"):
+                  target = 30.0
+              if Input.is_action_pressed("back"):
+                  target = -10.0
+              speed = move_toward(speed, target, delta * 14.0)
+              var turn = Input.get_axis("right", "left")
+              car.rotation.y += turn * delta * 1.8 * clamp(speed / 10.0, -1.0, 1.0)
+              car.velocity = car.basis.z * speed
+              car.move_and_slide()
+              car.position.x = clamp(car.position.x, -295.0, 295.0)
+              car.position.z = clamp(car.position.z, -295.0, 295.0)
+              var want = car.position - car.basis.z * 8 + Vector3(0, 4, 0)
+              cam.position = cam.position.lerp(want, delta * 5.0)
+              cam.look_at(car.position + Vector3(0, 1, 0))
+              label.text = "%d KM/H" % int(abs(speed) * 3.6)
+          EOF
+
+      - name: Build APK
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          URL=https://github.com/godotengine/godot/releases/download/4.3-stable
+          wget -q $URL/Godot_v4.3-stable_linux.x86_64.zip $URL/Godot_v4.3-stable_export_templates.tpz
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable ~/.config/godot
+          mv templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          keytool -genkeypair -keystore $HOME/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          G=$PWD/Godot_v4.3-stable_linux.x86_64
+          cd game
+          $G --headless --import || true
+          $G --headless --export-debug "Android" build/game.apk
+          test -f build/game.apk
 
-      - name: Upload build log on failure
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: build-log-${{ github.run_number }}
-          path: build.log
-          if-no-files-found: ignore
-          retention-days: 14
+          name: game-apk
+          path: game/build/game.apk
